@@ -1,0 +1,1302 @@
+{
+  "asyncapi": "3.0.0",
+  "info": {
+    "title": "Tower AI · eventos do orquestrador",
+    "version": "2.3.0-draft",
+    "description": "Proposta para revisar com a topologia da seção 7. Campos de recibo durável, ACK estendido e aviso de captação são candidatos."
+  },
+  "servers": {
+    "lan": {
+      "host": "broker.example.test:5671",
+      "protocol": "amqps",
+      "protocolVersion": "0-9-1",
+      "description": "Computador dedicado ao RabbitMQ na LAN, com endereço de exemplo e TLS mútuo. APKs e computador de processamento conectam-se localmente."
+    }
+  },
+  "channels": {
+    "deviceIngress": {
+      "address": "tower.ingress.{device_id}",
+      "description": "Exchange de entrada exclusiva. Identidade associada à rota autenticada.",
+      "parameters": {
+        "device_id": {
+          "description": "Identificador device_id provisionado pelo orquestrador."
+        }
+      },
+      "messages": {
+        "AudioFrame": {
+          "$ref": "#/components/messages/AudioFrame"
+        },
+        "Ambient": {
+          "$ref": "#/components/messages/Ambient"
+        },
+        "RoomCommand": {
+          "$ref": "#/components/messages/RoomCommand"
+        },
+        "DeviceAck": {
+          "$ref": "#/components/messages/DeviceAck"
+        },
+        "Heartbeat": {
+          "$ref": "#/components/messages/Heartbeat"
+        }
+      }
+    },
+    "admittedAudio": {
+      "address": "q.audio.chunks",
+      "description": "Fila interna de frames admitidos.",
+      "messages": {
+        "AudioFrame": {
+          "$ref": "#/components/messages/AudioFrame"
+        }
+      }
+    },
+    "deviceControl": {
+      "address": "q.device.ctrl.{device_id}",
+      "description": "Controle por dispositivo. Aviso de captação para coordenador.",
+      "parameters": {
+        "device_id": {
+          "description": "Identificador device_id provisionado pelo orquestrador."
+        }
+      },
+      "messages": {
+        "Control": {
+          "$ref": "#/components/messages/Control"
+        },
+        "AudioAdmission": {
+          "$ref": "#/components/messages/AudioAdmission"
+        },
+        "CaptureQuality": {
+          "$ref": "#/components/messages/CaptureQuality"
+        },
+        "RoomCommandResult": {
+          "$ref": "#/components/messages/RoomCommandResult"
+        },
+        "VoiceClarification": {
+          "$ref": "#/components/messages/VoiceClarification"
+        }
+      }
+    },
+    "sttResults": {
+      "address": "q.stt.results",
+      "description": "Resultados e barreira de dreno por turno.",
+      "messages": {
+        "Transcript": {
+          "$ref": "#/components/messages/Transcript"
+        },
+        "Drained": {
+          "$ref": "#/components/messages/Drained"
+        }
+      }
+    },
+    "intentResults": {
+      "address": "q.intent.results",
+      "description": "Candidato de intenção com evidência.",
+      "messages": {
+        "Intent": {
+          "$ref": "#/components/messages/Intent"
+        }
+      }
+    },
+    "minutesBuild": {
+      "address": "q.minutes.generate",
+      "description": "Pedido de construção de ata por snapshot.",
+      "messages": {
+        "MinutesBuild": {
+          "$ref": "#/components/messages/MinutesBuild"
+        }
+      }
+    },
+    "minutesResults": {
+      "address": "q.minutes.results",
+      "description": "Estado da geração. O arquivo permanece no computador de processamento.",
+      "messages": {
+        "MinutesResult": {
+          "$ref": "#/components/messages/MinutesResult"
+        }
+      }
+    }
+  },
+  "operations": {
+    "consumeDeviceIngress": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/deviceIngress"
+      }
+    },
+    "enqueueAdmittedAudio": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/admittedAudio"
+      }
+    },
+    "sendDeviceControl": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/deviceControl"
+      }
+    },
+    "consumeSttResults": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/sttResults"
+      }
+    },
+    "consumeIntentResults": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/intentResults"
+      }
+    },
+    "enqueueMinutes": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/minutesBuild"
+      }
+    },
+    "consumeMinutesResults": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/minutesResults"
+      }
+    }
+  },
+  "components": {
+    "messages": {
+      "AudioFrame": {
+        "name": "audio.frame",
+        "contentType": "application/octet-stream",
+        "description": "PCM assinado de 16 bits little-endian, mono, 16 kHz. 16.000 bytes por frame regular e final curto permitido.",
+        "headers": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "device_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "chunk_seq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sample_offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "duration_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "sample_rate": {
+              "type": "integer",
+              "enum": [
+                16000
+              ]
+            },
+            "channels": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "pcm_s16le"
+              ]
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "turn_id",
+            "token_version",
+            "device_id",
+            "chunk_seq",
+            "sample_offset",
+            "duration_ms",
+            "sample_rate",
+            "channels",
+            "format"
+          ]
+        },
+        "payload": {
+          "type": "string",
+          "format": "binary"
+        }
+      },
+      "Ambient": {
+        "name": "sensing.ambient",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "device_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sensor_mode": {
+              "type": "string",
+              "enum": [
+                "PASSIVE_SENSING"
+              ]
+            },
+            "rms_dbfs": {
+              "type": "number",
+              "maximum": 0
+            },
+            "voice_activity_detected": {
+              "type": "boolean"
+            },
+            "used_in_minutes": {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "device_id",
+            "sensor_mode",
+            "rms_dbfs",
+            "voice_activity_detected",
+            "used_in_minutes"
+          ]
+        }
+      },
+      "RoomCommand": {
+        "name": "room.command",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "actor_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expected_room_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "START",
+                "PAUSE",
+                "RESUME",
+                "END",
+                "HANDOFF",
+                "RECLAIM_TOKEN",
+                "GET_STATE",
+                "RELEASE_TURN"
+              ],
+              "description": "Ninguém / voltar é uma ação da interface e não é transmitida. RELEASE_TURN encerra a fala do participante titular. END conclui a reunião por decisão do coordenador."
+            },
+            "target_device_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expected_turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expected_token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "clarification_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Identificador retornado no aviso privado, usado ao confirmar um candidato daquele aviso."
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "actor_id",
+            "expected_room_version",
+            "action"
+          ],
+          "description": "Autorização deriva da identidade AMQPS e do estado oficial. HANDOFF por participante exige titularidade e vínculo ao turno. Coordenador pode direcionar a fala durante ACTIVE mesmo fora do turno. RELEASE_TURN exige participante titular, com confirmação no APK tanto para pedido na tela quanto para pedido verbal explícito de encerrar a própria fala. END é privativo do coordenador, após confirmação de finalização.",
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "HANDOFF"
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              },
+              "then": {
+                "required": [
+                  "target_device_id"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "RELEASE_TURN"
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              },
+              "then": {
+                "required": [
+                  "expected_turn_id",
+                  "expected_token_version"
+                ],
+                "not": {
+                  "required": [
+                    "target_device_id"
+                  ]
+                },
+                "description": "O destinatário da devolução é resolvido pelo orquestrador. Se o coordenador não estiver pronto, a sala fica sem orador e aguarda nova ação autorizada."
+              }
+            }
+          ]
+        }
+      },
+      "DeviceAck": {
+        "name": "device.ack",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "device_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ack": {
+              "type": "string",
+              "enum": [
+                "ACK_ACTIVE",
+                "ACK_REVOKED"
+              ]
+            },
+            "last_attempted_chunk_seq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "last_durably_admitted_contiguous_seq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "turn_id",
+            "token_version",
+            "device_id",
+            "correlation_id",
+            "ack"
+          ]
+        }
+      },
+      "Heartbeat": {
+        "name": "device.heartbeat",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "device_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_version": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "device_id"
+          ]
+        }
+      },
+      "Control": {
+        "name": "room.control",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "command": {
+              "type": "string",
+              "enum": [
+                "GRANT_TOKEN",
+                "REVOKE_TOKEN",
+                "RENEW_TOKEN",
+                "MODE_PASSIVE_SENSING",
+                "MODE_OFF",
+                "ROOM_STATE"
+              ]
+            },
+            "device_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "lease_duration_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "room_version",
+            "command",
+            "device_id"
+          ]
+        }
+      },
+      "AudioAdmission": {
+        "name": "audio.admission",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "device_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "last_durably_admitted_contiguous_seq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "turn_id",
+            "token_version",
+            "device_id"
+          ]
+        }
+      },
+      "CaptureQuality": {
+        "name": "capture.quality",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "condition": {
+              "type": "string",
+              "enum": [
+                "OK",
+                "POSSIVEL_FALHA",
+                "DESCONHECIDA"
+              ]
+            },
+            "observed_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "recent_passive_devices": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "turn_id",
+            "token_version",
+            "condition",
+            "observed_at",
+            "expires_at",
+            "recent_passive_devices"
+          ]
+        }
+      },
+      "Transcript": {
+        "name": "transcript",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "segment_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "PARTIAL",
+                "FINAL"
+              ]
+            },
+            "start_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "end_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "turn_id",
+            "token_version",
+            "segment_id",
+            "revision",
+            "status",
+            "start_ms",
+            "end_ms",
+            "text"
+          ]
+        }
+      },
+      "Drained": {
+        "name": "stt.drained",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "last_durably_admitted_contiguous_seq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "gaps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "first_seq": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "last_seq": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "first_seq",
+                  "last_seq"
+                ]
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "turn_id",
+            "token_version",
+            "gaps"
+          ]
+        }
+      },
+      "Intent": {
+        "name": "intent.detected",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "intent": {
+              "type": "string",
+              "enum": [
+                "NONE",
+                "HANDOFF",
+                "RETURN_TO_COORDINATOR",
+                "END_MEETING"
+              ]
+            },
+            "mentioned_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "evidence_segment_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "requires_confirmation": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "turn_id",
+            "token_version",
+            "intent",
+            "evidence_segment_ids",
+            "requires_confirmation"
+          ],
+          "description": "Comando verbal explícito para encerrar a própria fala do participante é um candidato RETURN_TO_COORDINATOR com requires_confirmation=true. Expressões genéricas do coordenador preservam o turno. END_MEETING exige pedido explícito do coordenador titular e confirmação. A passagem automática exige o conteúdo integral de Nome e pelo menos um sobrenome do campo Sobrenome com uma correspondência elegível. Ambiguidade gera seleção no APK do titular."
+        }
+      },
+      "MinutesBuild": {
+        "name": "minutes.build",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "job_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "snapshot_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expected_turns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "turn_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "last_chunk_seq": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "turn_id"
+                ]
+              }
+            },
+            "completeness": {
+              "type": "string",
+              "enum": [
+                "COMPLETE",
+                "INCOMPLETE"
+              ]
+            },
+            "ended_by": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "job_id",
+            "snapshot_id",
+            "expected_turns",
+            "completeness",
+            "ended_by"
+          ]
+        }
+      },
+      "MinutesResult": {
+        "name": "minutes.result",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "job_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "snapshot_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "COMPLETED",
+                "FAILED"
+              ]
+            },
+            "error_code": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "job_id",
+            "snapshot_id",
+            "status"
+          ]
+        }
+      },
+      "RoomCommandResult": {
+        "name": "room.command.result",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "correlation_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "current_room_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ACCEPTED",
+                "REJECTED",
+                "STALE_STATE",
+                "TARGET_UNAVAILABLE"
+              ]
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "correlation_id",
+            "current_room_version",
+            "status"
+          ]
+        }
+      },
+      "VoiceClarification": {
+        "name": "voice.clarification",
+        "description": "Publicar somente na fila de controle do dispositivo titular que originou a solicitação. O servidor valida turno, identidade, candidato e elegibilidade na confirmação. GIVEN_NAME_REQUIRED solicita o conteúdo completo de Nome. SURNAME_REQUIRED solicita um sobrenome do campo Sobrenome.",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "enum": [
+                2
+              ]
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "room_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timestamp_utc": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "requester_device_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "clarification_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "AMBIGUOUS",
+                "GIVEN_NAME_REQUIRED",
+                "SURNAME_REQUIRED"
+              ]
+            },
+            "candidates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "participant_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "full_name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "eligible": {
+                    "type": "boolean"
+                  },
+                  "target_device_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "disambiguation_label": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "participant_id",
+                  "full_name",
+                  "eligible"
+                ]
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "message_id",
+            "room_id",
+            "timestamp_utc",
+            "turn_id",
+            "token_version",
+            "requester_device_id",
+            "clarification_id",
+            "reason"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "reason": {
+                    "const": "AMBIGUOUS"
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              },
+              "then": {
+                "required": [
+                  "candidates"
+                ],
+                "properties": {
+                  "candidates": {
+                    "minItems": 2
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

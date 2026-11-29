@@ -1,0 +1,518 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Tower AI · ingresso HTTPS",
+    "version": "2.3.0-draft",
+    "description": "Proposta da seção 16.3. O computador de processamento exibe um código presencial de uso único para habilitar o coordenador. Este rascunho propõe um certificado HTTPS temporário vinculado à chave do APK. O PDF é salvo pela aplicação no host gerador. Perfil nominal enviado em given_name e family_name. O nome de exibição é derivado dos campos."
+  },
+  "servers": [
+    {
+      "url": "https://{host}",
+      "variables": {
+        "host": {
+          "default": "processamento.example.test",
+          "description": "Exemplo de nome do computador de processamento. Configurar o nome ou IP local e incluí-lo no SAN do certificado. O RabbitMQ utiliza o endereço do seu próprio computador."
+        }
+      }
+    }
+  ],
+  "paths": {
+    "/v2/coordinator/pairing/redeem": {
+      "post": {
+        "operationId": "redeemCoordinatorPairing",
+        "description": "Validar identidade do servidor por HTTPS. Consumir o código presencial, temporário e de uso único em transação. Vincular a autorização inicial à chave pública do coordenador.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoordinatorPairing"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Pareamento aceito. Credencial HTTPS temporária do coordenador.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairedCoordinator"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitação inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Código inválido, vencido ou já consumido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de tentativas atingido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/rooms": {
+      "post": {
+        "operationId": "createRoom",
+        "description": "Exige identidade individual de coordenador habilitada por pareamento presencial no host. Neste rascunho, o certificado HTTPS vinculado ao APK autentica a criação; a sala emite chave de ingresso distinta para participantes.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Vincular a identidade ou à tentativa de ingresso. Uma repetição com conteúdo diferente gera conflito."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoom"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Sala criada em WAITING.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedRoom"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requisição inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Identidade administrativa ainda não autenticada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identidade ou chave sem autorização.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Estado ou chave de idempotência conflitante.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de tentativas atingido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "coordinatorPairingCertificate": []
+          }
+        ]
+      }
+    },
+    "/v2/rooms/{room_id}/join": {
+      "parameters": [
+        {
+          "name": "room_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "post": {
+        "operationId": "joinRoom",
+        "description": "Verificar cadeia e identidade HTTPS antes de transmitir a chave. O servidor vincula a chave pública do CSR ao dispositivo e ao papel autorizado.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Vincular a identidade ou à tentativa de ingresso. Uma repetição com conteúdo diferente gera conflito."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Identidade provisionada. Conectar ao AMQP por mTLS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinedDevice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requisição inválida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identidade ou chave sem autorização.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Estado ou chave de idempotência conflitante.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de tentativas atingido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CreateRoom": {
+        "type": "object",
+        "properties": {
+          "given_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S",
+            "description": "Conteúdo integral do campo Nome no APK, incluindo nome composto se informado."
+          },
+          "family_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S",
+            "description": "Conteúdo integral do campo Sobrenome no APK. Pode conter vários sobrenomes."
+          },
+          "csr_pem": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "given_name",
+          "family_name",
+          "csr_pem"
+        ]
+      },
+      "CreatedRoom": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/JoinedDevice"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "join_key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "join_expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "state": {
+                "type": "string",
+                "const": "WAITING"
+              }
+            },
+            "required": [
+              "join_key",
+              "join_expires_at",
+              "state"
+            ]
+          }
+        ]
+      },
+      "JoinRequest": {
+        "type": "object",
+        "properties": {
+          "given_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S",
+            "description": "Conteúdo integral do campo Nome no APK, incluindo nome composto se informado."
+          },
+          "family_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S",
+            "description": "Conteúdo integral do campo Sobrenome no APK. Pode conter vários sobrenomes."
+          },
+          "join_key": {
+            "type": "string",
+            "minLength": 1,
+            "writeOnly": true
+          },
+          "csr_pem": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          },
+          "capture_notice_acknowledged": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "given_name",
+          "family_name",
+          "join_key",
+          "csr_pem",
+          "capture_notice_acknowledged"
+        ]
+      },
+      "JoinedDevice": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "participant_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "device_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "client_certificate_pem": {
+            "type": "string",
+            "minLength": 1
+          },
+          "certificate_chain_pem": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "certificate_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "amqps_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "vhost": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "room_id",
+          "participant_id",
+          "device_id",
+          "client_certificate_pem",
+          "certificate_chain_pem",
+          "certificate_expires_at",
+          "amqps_uri",
+          "vhost"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "correlation_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "code",
+          "correlation_id"
+        ]
+      },
+      "CoordinatorPairing": {
+        "type": "object",
+        "properties": {
+          "given_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S",
+            "description": "Conteúdo integral do campo Nome no APK, incluindo nome composto se informado."
+          },
+          "family_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S",
+            "description": "Conteúdo integral do campo Sobrenome no APK. Pode conter vários sobrenomes."
+          },
+          "pairing_code": {
+            "type": "string",
+            "minLength": 1,
+            "writeOnly": true
+          },
+          "csr_pem": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          }
+        },
+        "required": [
+          "pairing_code",
+          "given_name",
+          "family_name",
+          "csr_pem"
+        ]
+      },
+      "PairedCoordinator": {
+        "type": "object",
+        "properties": {
+          "coordinator_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "client_certificate_pem": {
+            "type": "string",
+            "minLength": 1
+          },
+          "certificate_chain_pem": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "coordinator_id",
+          "client_certificate_pem",
+          "certificate_chain_pem",
+          "expires_at"
+        ]
+      }
+    },
+    "securitySchemes": {
+      "coordinatorPairingCertificate": {
+        "type": "mutualTLS",
+        "description": "Certificado temporário candidato, emitido após o resgate presencial. Autoriza criação de sala com identidade individual. É separado do certificado AMQPS emitido para a sala."
+      }
+    }
+  }
+}

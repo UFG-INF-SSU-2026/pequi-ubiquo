@@ -1,0 +1,14 @@
+{
+  "contratos": {
+    "versao": "2.3.0-draft",
+    "envelope_amqp": 2
+  },
+  "processamento": {
+    "https": "https://processamento.example.test:8443",
+    "postgresql_host": "127.0.0.1",
+    "postgresql_porta": 5432
+  },
+  "broker": {
+    "amqps": "amqps://broker.example.test:5671"
+  }
+}

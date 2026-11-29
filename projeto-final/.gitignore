@@ -1,0 +1,30 @@
+# Configuração, credenciais e certificados locais
+.env.*
+!.env.example
+*.local.json
+local.properties
+certificados/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Dados de execução, pesos e preparação offline
+dados/
+modelos/
+offline/
+wheelhouse/
+model.bin
+*.gguf
+*.safetensors
+
+# Caches, compilação Android e relatórios gerados
+.gradle/
+.kotlin/
+/mobile/**/build/
+.pytest_cache/
+.coverage
+htmlcov/
+test-results/
