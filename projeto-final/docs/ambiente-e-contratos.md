@@ -22,6 +22,7 @@ A [configuração de exemplo](../ambiente.exemplo.json) usa nomes distintos e po
 | --- | --- | --- |
 | APK → computador de processamento | 8443, HTTPS | Pareamento e ingresso. Porta usada como referência no Marco 4. |
 | APK e processamento → computador RabbitMQ | 5671, AMQPS | Mensageria, identidade de cliente e permissões definidas nos TF-03 e TF-05. |
+| Processamento → administração no computador RabbitMQ | 8444, HTTPS com mTLS | Sincronização das permissões do vhost e revogação de dispositivos. Só aceita o certificado administrativo dedicado do processamento. |
 | Processamento → PostgreSQL | 5432, interface local | Banco acessado pelos processos do computador de processamento. |
 | Processamento → runtimes de IA e armazenamento | Interface local do host | Transcrição, síntese, persistência e PDF. |
 

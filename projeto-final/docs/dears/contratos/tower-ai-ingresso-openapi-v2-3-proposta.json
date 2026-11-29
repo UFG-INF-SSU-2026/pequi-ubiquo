@@ -3,7 +3,7 @@
   "info": {
     "title": "Tower AI · ingresso HTTPS",
     "version": "2.3.0-draft",
-    "description": "Proposta da seção 16.3. O computador de processamento exibe um código presencial de uso único para habilitar o coordenador. Este rascunho propõe um certificado HTTPS temporário vinculado à chave do APK. O PDF é salvo pela aplicação no host gerador. Perfil nominal enviado em given_name e family_name. O nome de exibição é derivado dos campos."
+    "description": "Contrato do ingresso local. O processamento exibe um código presencial de uso único válido por cinco minutos e até cinco erros. Um certificado HTTPS vinculado à chave do APK distingue o coordenador durante a criação da sala. Certificados AMQPS individuais têm validade de até 12 horas. O nome de exibição é derivado de given_name e family_name."
   },
   "servers": [
     {
@@ -292,12 +292,17 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200
+          },
+          "capture_notice_acknowledged": {
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
           "given_name",
           "family_name",
-          "csr_pem"
+          "csr_pem",
+          "capture_notice_acknowledged"
         ]
       },
       "CreatedRoom": {
@@ -384,6 +389,10 @@
             "type": "string",
             "minLength": 1
           },
+          "role": {
+            "type": "string",
+            "enum": ["COORDINATOR", "PARTICIPANT"]
+          },
           "client_certificate_pem": {
             "type": "string",
             "minLength": 1
@@ -413,6 +422,7 @@
           "room_id",
           "participant_id",
           "device_id",
+          "role",
           "client_certificate_pem",
           "certificate_chain_pem",
           "certificate_expires_at",
@@ -511,7 +521,7 @@
     "securitySchemes": {
       "coordinatorPairingCertificate": {
         "type": "mutualTLS",
-        "description": "Certificado temporário candidato, emitido após o resgate presencial. Autoriza criação de sala com identidade individual. É separado do certificado AMQPS emitido para a sala."
+        "description": "Certificado temporário emitido após o resgate presencial. Autoriza criação de uma sala com identidade individual. É separado do certificado AMQPS emitido para a sala."
       }
     }
   }

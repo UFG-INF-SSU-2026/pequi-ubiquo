@@ -43,6 +43,28 @@ Na preparação do protocolo, Q0 passou antes e depois da alteração, executado
 
 Q0 passou no início e no encerramento. A verificação estática de ambiente passou. Os quatro testes TA01 passaram em 0,608 s na bancada autorizada, com dois simuladores TLS em endereços de loopback diferentes e recusa do certificado do broker quando sua CA estava ausente. O responsável deixou a prova na LAN da sala com a WAN desligada para o TF-15. [Condições e comandos](ambiente-e-contratos.md) · [Registro do TF-01](tickets/TF-01-fundacao.md)
 
+### Verificação do TF-02 e do TF-03
+
+Em 29/11/2026, na bancada Windows x64 com Docker Engine 29.8.2 no Docker Desktop, os dois serviços rodaram em contêineres Linux x86-64 descartáveis. O Q0 passou no início, e os quatro testes de regressão TA01 passaram no ambiente virtual do Marco 4.
+
+| Evidência | Resultado |
+| --- | --- |
+| TA02 | Seis testes passaram em 3,521 s. A suíte confirmou perfil composto, integridade de sala e turno, gravação idempotente, rollback e retomada da outbox após reinício do PostgreSQL. O dump de um banco descartável foi restaurado em outro banco e preservou perfil e turno. [Registro TF-02](tickets/TF-02-postgresql.md) |
+| TA03 | Um cenário de integração passou em 25,689 s. Cliente e broker em rede Docker interna confirmaram mTLS, ACL por dispositivo e sala, confirm de publicação e ACK manual após reentrega com reinício do RabbitMQ. A prova na LAN física da sala segue no TF-15. [Registro TF-03](tickets/TF-03-broker.md) |
+
+As imagens verificadas na bancada foram `postgres:18.7` (`sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328`) e `rabbitmq:4.4.1` (`sha256:aa82e78ca0dfa59f4eeb9e8086ac7b5c8e0b31a7bb978d948c6d32756802fb27`). Os comandos de preparação e execução estão nos módulos. [Processamento](../processamento/README.md) · [Broker](../broker/README.md)
+
+### Verificação do TF-04 e do TF-05
+
+Em 29/11/2026, Q0 passou antes e depois das mudanças. A regressão da fundação passou com quatro testes, e TA03 repetiu aprovação de mTLS, ACL e reentrega em rede Docker interna. Os testes de persistência do TA02 passaram na suíte de processamento.
+
+| Evidência | Resultado |
+| --- | --- |
+| TA04 | Build offline com Gradle 9.2.1, AGP 9.0.1, JDK 21.0.13 e SDK 36. Dois testes JVM e um teste instrumentado passaram. O APK e o APK de teste foram instalados em Android 15/API 35 x86-64 emulado. [Registro do perfil](tickets/TF-04-perfil-android.md) |
+| TA05 | Sete testes de ingresso passaram dentro de uma suíte de 13 testes do processamento, em 27,054 s. O APK emulado assinou o CSR no Keystore, pareou por HTTPS, autenticou a criação e publicou por AMQPS no RabbitMQ real. Os clientes TLS de bancada também validaram ingresso de participante e revogação. O aceite com dois aparelhos na LAN física segue no TF-05. [Registro do ingresso](tickets/TF-05-ingresso-certificado.md) |
+
+O APK debug validado tem SHA-256 `0B7D47D5260E96749C023596EA82D8DC8F264B5170D4FEF514C1E552BAFA315B`. Os comandos do ensaio estão nos módulos. [APK e instrumentação](../mobile/README.md) · [Integração com Docker e ADB](../processamento/README.md)
+
 ## Cenários de aceite do projeto final
 
 Os cenários estão **planejados**. Cada ticket pode exercitar uma parte com testes de domínio, contrato ou integração antes do ensaio completo. Registrar versão, host, versões do Android, relógio de medição, parâmetros, ações, resultados e links de evidência.

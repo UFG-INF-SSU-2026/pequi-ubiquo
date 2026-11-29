@@ -16,7 +16,7 @@
   "channels": {
     "deviceIngress": {
       "address": "tower.ingress.{device_id}",
-      "description": "Exchange de entrada exclusiva. Identidade associada à rota autenticada.",
+      "description": "Exchange de entrada exclusiva. A rota autenticada identifica a origem. Áudio, comandos e ACKs vão para q.ingress.{device_id}. Telemetria e heartbeat vão para q.ingress.ephemeral.{device_id}.",
       "parameters": {
         "device_id": {
           "description": "Identificador device_id provisionado pelo orquestrador."
@@ -77,13 +77,22 @@
     },
     "sttResults": {
       "address": "q.stt.results",
-      "description": "Resultados e barreira de dreno por turno.",
+      "description": "Resultados FINAL e barreira de dreno por turno, em fila durável.",
       "messages": {
         "Transcript": {
           "$ref": "#/components/messages/Transcript"
         },
         "Drained": {
           "$ref": "#/components/messages/Drained"
+        }
+      }
+    },
+    "sttPartials": {
+      "address": "q.stt.partials",
+      "description": "Resultados PARTIAL em fila com TTL.",
+      "messages": {
+        "Transcript": {
+          "$ref": "#/components/messages/Transcript"
         }
       }
     },
@@ -138,6 +147,12 @@
       "action": "receive",
       "channel": {
         "$ref": "#/channels/sttResults"
+      }
+    },
+    "consumeSttPartials": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/sttPartials"
       }
     },
     "consumeIntentResults": {

@@ -2,16 +2,16 @@
 
 A verificação acompanha os [tickets](tickets/README.md) desde a fundação. Cada ticket informa o teste automatizado que deve ser entregue junto com o comportamento, a fronteira exercitada e o resultado esperado. Os cenários de produto AC01–AC11 continuam detalhados em [testes e evidências](testes-e-evidencias.md).
 
-Nesta etapa, a checagem do acervo é executável. Os demais testes abaixo são especificações para as implementações correspondentes. O aceite em quatro Androids e dois computadores será executado após a integração do software.
+A checagem do acervo, as suítes de persistência, a fronteira do broker e o ingresso no servidor são executáveis. Os testes do APK usam JVM e instrumentação Android. O aceite em quatro Androids e dois computadores está previsto após a integração do software.
 
 ## Níveis e execução
 
 | Nível | Onde acontece | O que verifica | Forma de executar |
 | --- | --- | --- | --- |
 | Q0 · Acervo | Repositório local | Importação do DEARS, links, anexos, contratos JSON, RF/RNF, dependências, cenários e seções de qualidade dos tickets | `python -B projeto-final/docs/verificar_acervo.py` na raiz do repositório. Disponível nesta etapa. |
-| Q1 · Unidade no processamento | Ambiente Python isolado | Perfil, regras de autorização, versão e lease, seleção de nomes, quadros de áudio, lacunas, aviso acústico, composição do snapshot e validação da ata | Proposta para TF-01 e TF-02. Executar `python -m pytest -q tests/unitarios` a partir de processamento/ após preparar a suíte. |
+| Q1 · Unidade no processamento | Ambiente Python isolado | Perfil e regras de processamento previstas nas fichas | Execute `python -B -m unittest discover -s tests -p test_profile.py -v` em processamento/. |
 | Q2 · Android local | Gradle e JVM | Validação de campos, estados de interface e microfone, seleção, cancelamento, ordenação e inibição de estado antigo | Após TF-04, executar `./gradlew testDebugUnitTest` em mobile/. Em Windows, usar `gradlew.bat`. |
-| Q3 · Contrato e integração | Banco e broker de teste, CA e identidades transitórias | Formatos OpenAPI/AsyncAPI, persistência, outbox, mTLS, autorização, recebimentos e reentregas | Proposta. Executar `python -m pytest -q tests/contratos tests/integracao` no processamento com serviços do ambiente de teste disponíveis. Provisionar o broker pelo módulo broker/. |
+| Q3 · Contrato e integração | Banco e broker de teste, CA e identidades transitórias | Persistência, outbox, mTLS, autorização, recebimentos e reentregas | Execute `python -B -m unittest discover -s tests -v` nos módulos processamento/ e broker/ com Docker. Prepare as imagens e dependências conforme os respectivos READMEs. |
 | Q4 · Android instrumentado | Emulador ou aparelho de teste | Fluxo de tela, serviço de microfone, permissão, TLS/Keystore e homologação do comportamento sob interrupção | Após TF-05 e TF-07, executar `./gradlew connectedDebugAndroidTest` em mobile/. Interrupções que dependam do hardware complementam a suíte no aparelho real. |
 | Q5 · Fluxo, falhas e métricas | Serviços isolados e clientes de teste na LAN | Execução do fluxo, falhas controladas, captura de logs e extração de métricas. Cenários de interface em aparelho real usam o mesmo roteiro e registram as observações necessárias | O TF-14 fixa o comando da suíte ponta a ponta e do benchmark. O TF-15 o aplica na LAN com WAN desligada, registra resultados e combina execução automatizada e verificação física. |
 

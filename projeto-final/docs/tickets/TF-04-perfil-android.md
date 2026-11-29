@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Concluído |
 | Área | mobile |
 | Depende de | [TF-01](TF-01-fundacao.md) |
 | Rastreabilidade | RF18, RF19, RNF02, RNF15 |
@@ -33,4 +33,13 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+Execução em 29/11/2026 sobre `692da44`, na bancada Windows x64. O Codex reaproveitou a estrutura de compilação do Marco 4 e implementou o perfil, a identidade e a primeira navegação do novo APK. O aplicativo tem ID próprio e suporta Android 10 ou superior.
+
+| Controle | Resultado |
+| --- | --- |
+| Rastreabilidade | RF18, RF19, RNF02 e RNF15 pela primeira abertura, perfil, ciência e identidade. TA04 prepara AC01. |
+| Q0 de início | Passou com TF-01 concluído. |
+| TA04 · Q2 | Build offline de `assembleDebug`, `testDebugUnitTest` e `assembleDebugAndroidTest` passou com JDK 21, Gradle 9.2.1 e SDK 36. Dois testes JVM cobriram campos inválidos e preservação do nome composto. |
+| TA04 · Q4 | Ambos os APKs instalaram em Android 15/API 35 x86-64 emulado. `ProfileFlowTest` passou em 4,428 s. Confirmou ação bloqueada sem os dois campos, exibição de Maria Eduarda Oliveira Costa após reabrir e assinatura com a mesma chave privada não exportável. |
+
+[Compilação do módulo](../../mobile/README.md) · [Teste instrumentado](../../mobile/app/src/androidTest/java/br/ufg/towerai/ProfileFlowTest.kt) · [Índice de tickets](README.md)

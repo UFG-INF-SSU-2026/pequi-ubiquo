@@ -255,12 +255,15 @@ Adotar AMQP 0-9-1 sobre TLS; não tratar MQTT como intercambiável. MVP com vhos
 
 | Exchange / tipo | Fila | Routing key | Fluxo |
 | --- | --- | --- | --- |
-| tower.ingress.\{device\_id\} / direct | q.ingress.\{device\_id\} | audio.frame, sensing.ambient, room.command, device.ack, device.heartbeat | APK → validador; identidade por recurso exclusivo. |
+| tower.ingress.\{device\_id\} / direct | q.ingress.\{device\_id\} | audio.frame, room.command, device.ack | APK → validador. Identidade por recurso exclusivo, com entrega durável. |
+| tower.ingress.\{device\_id\} / direct | q.ingress.ephemeral.\{device\_id\} | sensing.ambient, device.heartbeat | APK → validador, com expiração. |
 | tower.audio.ex / direct | q.audio.chunks | audio.frame | Validador → STT; frames admitidos. |
 | tower.telemetry.ex / direct | q.sensing.telemetry | sensing.ambient | Validador → monitoramento. |
-| tower.lifecycle.ex / direct | q.room.commands | room.command, device.ack, device.heartbeat | Validador → orquestrador. |
+| tower.lifecycle.ex / direct | q.room.commands | room.command, device.ack | Validador → orquestrador. |
+| tower.lifecycle.ex / direct | q.room.heartbeats | device.heartbeat | Validador → orquestrador, com expiração. |
 | tower.control.ex / topic | q.device.ctrl.\{device\_id\} | room.\{id\}.device.\{dev\}, room.\{id\}.all | Orquestrador → APK. |
-| tower.stt.ex / topic | q.stt.results | transcript.partial, transcript.final, stt.drained | STT → orquestrador. |
+| tower.stt.ex / topic | q.stt.results | transcript.final, stt.drained | STT → orquestrador, com entrega durável. |
+| tower.stt.ex / topic | q.stt.partials | transcript.partial | STT → orquestrador, com expiração. |
 | tower.intent.ex / direct | q.intent.requests | intent.classify | Orquestrador → classificador. |
 | tower.intent.results.ex / direct | q.intent.results | intent.detected | Classificador → orquestrador. |
 | tower.live.ex / topic | q.device.live.\{device\_id\} | room.\{id\}.transcript | Orquestrador → APKs autorizados. |
@@ -268,7 +271,7 @@ Adotar AMQP 0-9-1 sobre TLS; não tratar MQTT como intercambiável. MVP com vhos
 | tower.minutes.results.ex / direct | q.minutes.results | minutes.completed, minutes.failed | Worker de ata → orquestrador. |
 | tower.dlx / fanout | q.dead.letter | irrelevante (fanout) | Falhas permanentes → monitoramento. |
 
-Filas e mensagens críticas duráveis, confirms assíncronos e ACK manual após processamento durável. Fluxos efêmeros de telemetria e parciais podem usar filas separadas/TTL; não descartar áudio admitido nem finais. Filas de controle/live podem ser efêmeras com reprovisionamento e snapshot no reconnect. Separar canais de áudio e controle; prefetch limitado; consumo ordenado por sala/turno. Broker não garante exactly-once ou ordem global; deduplicação é obrigação da aplicação.
+Filas e mensagens críticas são duráveis. Use publisher confirms, ACK manual após processamento durável e filas separadas com TTL para tráfego efêmero. O TF-03 mantém filas de controle duráveis e filas live com TTL. A reconexão recupera estado e texto final persistido. Áudio admitido e resultados finais têm filas duráveis. Separe canais de áudio e controle e limite o prefetch para preservar o consumo ordenado por sala e turno. O consumidor deduplica as reentregas. O cliente de testes usa confirms síncronos e as medições de fluxo ficam no TF-14. [Configuração e execução](../../broker/README.md)
 
 ### 7.2 Contratos JSON/AMQP
 
@@ -487,6 +490,10 @@ A chave de sala não é a chave criptográfica do TLS nem senha compartilhada do
 6. Cliente recebe snapshot de sala e modo. Eventos posteriores não contêm a chave compartilhada; identidade vem da conexão/recurso provisionado.
 
 HTTPS inicial autentica o computador de processamento, que hospeda ingresso e pareamento. AMQPS/mTLS protege o acesso dos APKs e do processamento ao computador RabbitMQ. Provisionar endereços locais e SANs para os dois serviços. PostgreSQL e runtimes de IA ficam em interfaces internas do computador de processamento. As portas de administração dos serviços ficam restritas ao operador autorizado.
+
+O TF-05 fixa cinco minutos e até cinco erros para o código presencial. Uma resposta perdida no pareamento exige novo código exibido no processamento, que invalida credenciais de pareamento ainda sem sala. O certificado HTTPS pareado comprova a posse da chave do APK para criar uma sala. A sala e seus dispositivos usam certificados AMQPS individuais de até 12 horas. O ingresso direto exige a chave de 128 bits da sala em estado WAITING, o perfil e a ciência de captação. A chave vence em até 12 horas e deixa de autorizar ingresso quando a sala sai desse estado.
+
+O processamento sincroniza o vhost e as ACLs por HTTPS interno com mTLS no computador RabbitMQ. A porta inicial é 8444 e o broker aceita somente o certificado administrativo dedicado do processamento. A revogação é persistida no PostgreSQL e a sincronização remove o usuário de conexão no RabbitMQ. Falhas de administração são tentadas novamente pelo processamento. [Processamento e ingresso](../../processamento/README.md) · [Administração no broker](../../broker/README.md)
 
 ### 10.3 Autorização, revogação e privacidade
 
@@ -780,7 +787,7 @@ Registro de contexto desta discussão: [Tower AI — Documento de Contexto da In
 | MinutesVersion e PdfArtifact | MinutesVersion UNIQUE (snapshot\_id, version), decisão de completude, origem e evidências. PdfArtifact com referência de versão, caminho sob diretório controlado e sha256 | Versão de ata tem até um PDF vigente. Publicação por arquivos temporários e finalização atômica proposta, com caminho registrado após validação. Retry da chave da versão é idempotente. |
 | Inbox e Outbox | Inbox UNIQUE (consumer, message\_id). Outbox event\_id PK, aggregate\_id, status e tentativa | Gravar o efeito e a outbox na mesma transação. Índice por status e next\_attempt\_at. Consumidor confirma depois da persistência e tolera nova entrega. |
 
-Migrações propostas por ordem de dependência. Primeiro sala, participação e certificados. Depois turnos, frames e lacunas. Em seguida snapshots, versões de ata, inbox e outbox. Avaliar áudio em armazenamento temporário transacional ou separado com reconciliação antes de fixar tamanho, índices e quotas.
+O TF-02 implementou as migrações por ordem de dependência. Primeiro sala, participação e certificados. Depois turnos, frames e lacunas. Em seguida snapshots, versões de ata, inbox e outbox. O PCM admitido fica temporariamente em `bytea` para acompanhar os metadados na mesma transação. Retenção e verificação de capacidade seguem nos TF-13 e TF-14. [Persistência e operação](../../processamento/README.md)
 
 ### 16.3 Contratos e versionamento
 

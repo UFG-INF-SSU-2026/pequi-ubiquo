@@ -17,10 +17,10 @@ Use o [protocolo de execução](../protocolo-de-execucao.md) ao iniciar, retomar
 | Ticket | Depende de | Estado | Qualidade | Por que existe |
 | --- | --- | --- | --- | --- |
 | [TF-01 · Preparar o ambiente e a base de contratos](TF-01-fundacao.md) | Entrada | Concluído | TA01 | Os módulos serão desenvolvidos em paralelo e precisam usar os mesmos endereços, identidades, versões de contrato e procedimento offline. |
-| [TF-02 · Criar persistência transacional no computador de processamento](TF-02-postgresql.md) | TF-01 | A fazer | TA02 | A sala, os turnos e o trabalho durável precisam de uma fonte de verdade comum antes de serem expostos ao broker. |
-| [TF-03 · Configurar RabbitMQ, TLS e isolamento do tráfego](TF-03-broker.md) | TF-01 | A fazer | TA03 | A fronteira da mensageria é independente do processamento e deve encaminhar eventos locais com identidade e privilégios testáveis. |
-| [TF-04 · Criar o APK base e o perfil nominal](TF-04-perfil-android.md) | TF-01 | A fazer | TA04 | Coordenador e participantes precisam de um perfil válido e de uma identidade de dispositivo antes do pareamento ou do ingresso. |
-| [TF-05 · Integrar pareamento, ingresso HTTPS e AMQPS/mTLS](TF-05-ingresso-certificado.md) | TF-02, TF-03, TF-04 | A fazer | TA05 | O primeiro fluxo integrado deve provar que cada APK e o coordenador entram pela identidade certa antes de receber permissões de sala. |
+| [TF-02 · Criar persistência transacional no computador de processamento](TF-02-postgresql.md) | TF-01 | Concluído | TA02 | A sala, os turnos e o trabalho durável precisam de uma fonte de verdade comum antes de serem expostos ao broker. |
+| [TF-03 · Configurar RabbitMQ, TLS e isolamento do tráfego](TF-03-broker.md) | TF-01 | Concluído | TA03 | A fronteira da mensageria é independente do processamento e deve encaminhar eventos locais com identidade e privilégios testáveis. |
+| [TF-04 · Criar o APK base e o perfil nominal](TF-04-perfil-android.md) | TF-01 | Concluído | TA04 | Coordenador e participantes precisam de um perfil válido e de uma identidade de dispositivo antes do pareamento ou do ingresso. |
+| [TF-05 · Integrar pareamento, ingresso HTTPS e AMQPS/mTLS](TF-05-ingresso-certificado.md) | TF-02, TF-03, TF-04 | Em andamento | TA05 | O primeiro fluxo integrado deve provar que cada APK e o coordenador entram pela identidade certa antes de receber permissões de sala. |
 | [TF-06 · Implementar o ciclo da sala e o protocolo de turnos](TF-06-controle-de-turno.md) | TF-02, TF-05 | A fazer | TA06 | Uma autoridade serializada precisa proteger o turno antes de aceitar voz e áudio real. |
 | [TF-07 · Implementar controles de fala e serviço de microfone no APK](TF-07-controles-android.md) | TF-04, TF-06 | A fazer | TA07 | Os papéis de coordenação e fala precisam virar ações visíveis com prevenção de toque acidental e confirmação de prontidão real. |
 | [TF-08 · Transportar e admitir áudio ativo com recibo durável](TF-08-audio-duravel.md) | TF-06, TF-07 | A fazer | TA08 | Transcrição e dreno dependem de PCM associado a um turno e de uma regra para perda, reenvio e corte. |
@@ -77,4 +77,4 @@ Os tickets técnicos têm critérios de conclusão próprios. Esta matriz liga r
 | RNF15 | TF-01, TF-04, TF-05, TF-07, TF-14 | AC01, AC02, AC09 |
 | RNF16 | TF-02, TF-06, TF-08, TF-09, TF-12, TF-14, TF-15 | AC07, AC09 |
 
-Ao retomar, conferir os estados e evidências das fichas e executar Q0. O verificador compara a tabela com as fichas e informa quantos tickets estão em cada estado. Com o TF-01 concluído, os primeiros tickets elegíveis são [TF-02](TF-02-postgresql.md), [TF-03](TF-03-broker.md) e [TF-04](TF-04-perfil-android.md). Na ordem do índice, o próximo é o TF-02. TF-16 registra uma avaliação futura e segue suas próprias dependências.
+Ao retomar, confira os estados e evidências das fichas e execute Q0. O verificador compara a tabela com as fichas e informa quantos tickets estão em cada estado. Na ordem do índice, retome o primeiro ticket elegível com as dependências concluídas. TF-16 registra uma avaliação futura e segue suas próprias dependências.

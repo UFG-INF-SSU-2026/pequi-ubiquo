@@ -24,6 +24,7 @@ model.bin
 .gradle/
 .kotlin/
 /mobile/**/build/
+/mobile/.idea/
 .pytest_cache/
 .coverage
 htmlcov/

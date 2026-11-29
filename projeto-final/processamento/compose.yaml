@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:18.7
+    pull_policy: never
+    environment:
+      POSTGRES_DB: tower
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    secrets:
+      - postgres_password
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "tower"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+secrets:
+  postgres_password:
+    file: ./dados/postgres-password
+
+volumes:
+  postgres-data:

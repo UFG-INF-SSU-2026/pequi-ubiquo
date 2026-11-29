@@ -2,6 +2,7 @@
 
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -19,6 +20,7 @@ ROOT_INSTRUCTIONS = REPO / "AGENTS.md"
 PROJECT_INSTRUCTIONS = PROJECT / "AGENTS.md"
 PROTOCOL = DOCS / "protocolo-de-execucao.md"
 TICKET_STATES = ("Concluído", "Em andamento", "Bloqueado", "A fazer")
+LOCAL_DATA_DIRECTORIES = {"dados", "certificados", "modelos", "offline", "wheelhouse", "test-results"}
 
 
 def slugs(markdown):
@@ -213,7 +215,13 @@ def check_import(source, errors):
 
 
 def main():
-    documents = {file: file.read_text(encoding="utf-8") for file in PROJECT.rglob("*.md")}
+    documents = {}
+    for folder, directories, files in os.walk(PROJECT):
+        directories[:] = [name for name in directories if name not in LOCAL_DATA_DIRECTORIES]
+        for name in files:
+            if name.endswith(".md"):
+                file = Path(folder) / name
+                documents[file] = file.read_text(encoding="utf-8")
     if ROOT_INSTRUCTIONS.is_file():
         documents[ROOT_INSTRUCTIONS] = ROOT_INSTRUCTIONS.read_text(encoding="utf-8")
     required = {

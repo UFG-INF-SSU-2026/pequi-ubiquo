@@ -9,6 +9,7 @@
     "postgresql_porta": 5432
   },
   "broker": {
-    "amqps": "amqps://broker.example.test:5671"
+    "amqps": "amqps://broker.example.test:5671",
+    "administracao_https": "https://broker.example.test:8444"
   }
 }

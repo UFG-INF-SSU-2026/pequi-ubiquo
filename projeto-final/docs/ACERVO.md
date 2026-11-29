@@ -90,7 +90,7 @@ Cada ficha tem uma seção **Testes automatizados**, com um controle TA e os ní
 3. Rodar regressões nos pontos tocados e registrar comando, ambiente, revisão e relatório. Medir desempenho e observar comportamentos dependentes de microfone nos equipamentos representativos.
 4. Antes da entrega, repetir o fluxo com a WAN desligada e reunir evidência da admissão de fala, do aviso de captação, do histórico após reinício e do salvamento local de PDF. Relacionar cada resultado ao critério da disciplina correspondente.
 
-A etapa atual incluiu o verificador local Q0. As suítes de módulos, integração e aceite físico serão implementadas e executadas nos tickets correspondentes. [Estratégia automatizada](testes-automatizados.md) · [Resultados anteriores e cenários de aceite](testes-e-evidencias.md)
+O Q0 verifica o acervo e os estados dos tickets. TA02 e TA03 cobrem PostgreSQL e RabbitMQ reais na bancada. TA04 verificou perfil e identidade no APK e TA05 exerceu o ingresso até AMQPS com um emulador e clientes TLS de teste. As fichas registram os resultados e o que precisa passar nos equipamentos da sala. [Estratégia automatizada](testes-automatizados.md) · [Resultados e cenários de aceite](testes-e-evidencias.md)
 
 ## Planejamento assistido por IA
 

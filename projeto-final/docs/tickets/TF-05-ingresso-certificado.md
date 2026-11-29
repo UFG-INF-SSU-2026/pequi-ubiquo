@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Em andamento |
 | Área | mobile, processamento e broker |
 | Depende de | [TF-02](TF-02-postgresql.md), [TF-03](TF-03-broker.md), [TF-04](TF-04-perfil-android.md) |
 | Rastreabilidade | RF01, RF18, RF19, RNF01, RNF03, RNF06, RNF09, RNF15 |
@@ -34,4 +34,16 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+Em 29/11/2026, o responsável confirmou código presencial válido por cinco minutos com até cinco erros, ingresso direto pela chave da sala, certificado de 12 horas e emissão de um novo código se a resposta de pareamento se perder. O provisionamento e a revogação usam serviço HTTPS interno com mTLS no computador do RabbitMQ.
+
+Implementação na base `692da44`, na bancada Windows x64. O Codex implementou e verificou a emissão X.509, as transações de ingresso e a administração do RabbitMQ. O servidor emite uma credencial HTTPS de coordenação e uma credencial AMQPS separada, vinculadas à chave P-256 do aparelho. A chave de ingresso da sala tem 128 bits e autoriza entrada em WAITING por até 12 horas. As retentativas usam o mesmo vínculo entre perfil, chave pública e sala.
+
+| Controle | Resultado |
+| --- | --- |
+| Rastreabilidade | RF01, RF18, RF19, RNF01, RNF03, RNF06, RNF09 e RNF15 por pareamento, ingresso e provisionamento. TA05 prepara AC01 e AC11. |
+| Q0 de início | Passou com TF-01, TF-02 e TF-03 concluídos. |
+| TA05 · Q3 | Seis testes de ingresso passaram com PostgreSQL 18.7, RabbitMQ 4.4.1, Python 3.14.6 e cryptography 47.0.0. A integração percorreu os dois serviços HTTPS, distinguiu os papéis, publicou por AMQPS e revogou a conexão aberta e o acesso futuro. Os casos transacionais cobriram vencimento, bloqueio, consumo concorrente, repetição e retomada de revogação. |
+| TA05 · Q4 em bancada | Em Android 15/API 35 emulado, `IngressConnectionTest` assinou o CSR no Keystore, pareou, criou sala com mTLS HTTPS e publicou no RabbitMQ por AMQPS com confirm. A suíte completa do processamento passou com 13 testes, incluindo essa instrumentação acionada pelo ADB. |
+| Aceite físico | Concluir o fluxo com dois Androids físicos e os serviços separados na LAN sem internet conforme AC01 e AC11. O TF-15 repete o fluxo completo com quatro aparelhos. |
+
+[Operação no processamento](../../processamento/README.md) · [Administração do RabbitMQ](../../broker/README.md) · [Testes e evidências](../testes-e-evidencias.md) · [Índice de tickets](README.md)

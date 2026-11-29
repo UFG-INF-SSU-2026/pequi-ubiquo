@@ -44,9 +44,14 @@ def read_environment(path):
     data = read_json(path)
     processing = data["processamento"]
     https = endpoint(processing["https"], "https")
-    amqps = endpoint(data["broker"]["amqps"], "amqps")
+    broker = data["broker"]
+    amqps = endpoint(broker["amqps"], "amqps")
     if https[0] == amqps[0]:
         raise ValueError("Processamento e broker precisam de endereços distintos.")
+    if "administracao_https" in broker:
+        admin = endpoint(broker["administracao_https"], "https")
+        if admin[0] != amqps[0] or admin[1] == amqps[1]:
+            raise ValueError("A administração HTTPS usa o host do broker e uma porta distinta do AMQPS.")
     if processing["postgresql_host"] not in ("127.0.0.1", "::1", "localhost"):
         raise ValueError("O exemplo deve manter o PostgreSQL na interface local do processamento.")
     database_port = processing["postgresql_porta"]

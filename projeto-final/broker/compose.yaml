@@ -1,0 +1,22 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4.4.1
+    pull_policy: never
+    hostname: tower-broker
+    ports:
+      - "${TOWER_AMQPS_BIND:-127.0.0.1}:${TOWER_AMQPS_PORT:-5671}:5671"
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./bootstrap.json:/etc/rabbitmq/bootstrap.json:ro
+      - ${TOWER_BROKER_CERT_DIR:-./certificados}:/etc/rabbitmq/tls:ro
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: 4s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+volumes:
+  rabbit-data:

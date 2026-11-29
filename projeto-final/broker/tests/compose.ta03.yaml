@@ -1,0 +1,9 @@
+services:
+  rabbitmq:
+    networks:
+      default:
+        aliases: [tower-broker, wrong-san]
+
+networks:
+  default:
+    internal: true

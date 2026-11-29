@@ -1,7 +1,24 @@
 # Mobile Android
 
-APK nativo em Kotlin e Jetpack Compose. O módulo vai concentrar o perfil com Nome e Sobrenome, pareamento e ingresso HTTPS, chave privada no Android Keystore e conexão AMQPS/mTLS. Também abriga a captação AudioRecord em primeiro plano, os modos de captura, o seletor de fala e a visualização de estado e transcrição.
+APK nativo em Kotlin e Jetpack Compose para Android 10 ou superior, com ID `br.ufg.towerai.finalapp`. O perfil local conserva Nome e Sobrenome separados. A primeira abertura exige os dois campos e prepara uma chave P-256 que fica no Android Keystore. A ciência de captação antecede a entrada na sala e a permissão de microfone é solicitada por ação na tela.
 
 O APK age conforme o estado oficial e confirma atuação após o microfone estar pronto para o token vigente. No modo passivo, calcula RMS/VAD no aparelho e envia apenas os indicadores. Na ambiguidade, recebe candidatos em sua fila de controle somente se originou o pedido como titular.
 
 Trilha inicial [perfil Android](../docs/tickets/TF-04-perfil-android.md), [ingresso integrado](../docs/tickets/TF-05-ingresso-certificado.md), [controles e microfone](../docs/tickets/TF-07-controles-android.md), [captura e transporte](../docs/tickets/TF-08-audio-duravel.md).
+
+## Compilação e testes
+
+A estrutura reutiliza as versões e o Gradle Wrapper do Marco 4. Prepare JDK 17 ou superior, SDK Platform 36, Build Tools 36.0.0 e Platform-Tools. Indique a pasta do SDK com `ANDROID_HOME` ou `local.properties`. O arquivo local fica fora do Git.
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
+.\gradlew.bat :app:connectedDebugAndroidTest
+```
+
+Em Linux ou macOS, use `bash gradlew` com as mesmas tarefas. O teste instrumentado usa dados fictícios e verifica bloqueio inicial, nome composto, reabertura e assinatura com a mesma chave não exportável.
+
+## Conectar à sala
+
+Importe o certificado público da CA de confiança e informe a origem HTTPS do computador de processamento, incluindo a porta. O coordenador seleciona **Coordenação**, informa o código presencial e cria a sala. O participante informa o ID e a chave recebidos do coordenador. Depois de obter a credencial, use **Conectar ao RabbitMQ**. O APK verifica o SAN do host de cada serviço, assina o CSR no Keystore e usa o certificado de sessão em AMQPS com SASL EXTERNAL. O endereço AMQPS vem da resposta HTTPS autenticada.
+
+Ao configurar a bancada, use os procedimentos dos dois hosts e verifique primeiro com dados de teste. [Processamento](../processamento/README.md) · [RabbitMQ](../broker/README.md)

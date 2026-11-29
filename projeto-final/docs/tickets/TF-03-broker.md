@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Concluído |
 | Área | broker e processamento |
 | Depende de | [TF-01](TF-01-fundacao.md) |
 | Rastreabilidade | RF01, RF11, RF17, RNF01, RNF03, RNF06, RNF07, RNF09, RNF10 |
@@ -33,4 +33,15 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+Execução em 29/11/2026 sobre `692da44`, com TF-01 concluído. Na bancada Windows x64, RabbitMQ 4.4.1 e um cliente Python/Pika 1.5.0 rodaram em contêineres separados `linux/amd64`, numa rede Docker interna sem rota externa. O Codex implementou a topologia, a configuração mTLS, o cliente e o ensaio automatizado.
+
+| Controle | Resultado |
+| --- | --- |
+| Rastreabilidade | RF01, RF11, RF17, RNF01, RNF03, RNF06, RNF07, RNF09 e RNF10 pela configuração e consumo AMQPS. TA03 cobre a fronteira do broker nos cenários AC01, AC09 e AC11. |
+| Q0 de início | Passou com TF-01 concluído. |
+| TA03 · Q3 | O cenário de integração passou em 25,689 s com `python -B -m unittest discover -s tests -v` a partir do módulo. Duas identidades publicaram nos próprios recursos. A suíte recusou certificado ausente, CA não confiável, SAN incorreto, identidade desconhecida, acesso a outro vhost, escrita e leituras cruzadas e declaração indevida. Publicação sem rota foi recusada. O processamento recebeu a mensagem persistente, interrompeu antes do ACK e, após reiniciar o broker, confirmou a reentrega por ACK manual. |
+| Decisão de implementação | As filas críticas são duráveis e recusam publicação quando cheias. Telemetria, heartbeats e parciais usam filas com TTL. O provisionamento local registra ACLs por dispositivo e identidades de serviço distintas. O TF-05 integra emissão, autorização e revogação pelo ingresso. |
+| Implantação física | Docker isolado cobriu a bancada com serviços reais. O equipamento dedicado, o SAN do ambiente e a integração com APKs na LAN física seguem nos TF-05 e TF-15. |
+| Q0 de encerramento | Inclui a checagem de estados, links e referências do AsyncAPI atualizado. |
+
+[Operação e topologia](../../broker/README.md) · [Teste RabbitMQ](../../broker/tests/test_broker.py) · [Evidência consolidada](../testes-e-evidencias.md) · [Índice de tickets](README.md)
