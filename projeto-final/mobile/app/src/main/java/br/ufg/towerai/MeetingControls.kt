@@ -37,8 +37,13 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
     val client = remember(connection) { RoomSession(room, connection, audio) }
     val snapshot by client.snapshot.collectAsState()
     val feedback by client.feedback.collectAsState()
+    val transcript by client.transcript.collectAsState()
     val available by MicrophoneService.isAvailable.collectAsState()
     val capturing by MicrophoneService.isCapturing.collectAsState()
+    val sensing by MicrophoneService.isSensing.collectAsState()
+    val voice by client.voicePrompt.collectAsState()
+    val quality by client.quality.collectAsState()
+    val minutes by client.minutes.collectAsState()
     var microphoneError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(client) {
         try {
@@ -72,6 +77,17 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
             Text("Seu aparelho · ${room.deviceId.takeLast(6)}")
         }
         MeetingControls(view, room.deviceId, room.role == "COORDINATOR", available, capturing, client::command)
+        if (sensing) Text("Sensoriamento passivo")
+        if (room.role == "COORDINATOR" && view.state == "ACTIVE") {
+            CaptureStatus(quality?.takeIf { it.version == view.version })
+        }
+        voice?.takeIf { capturing }?.let { prompt ->
+            VoicePromptDialog(prompt) { target, confirm -> client.replyVoice(prompt, target, confirm) }
+        }
+        minutes?.takeIf { it.version == view.version }?.let { status ->
+            MinutesPanel(status, room.role == "COORDINATOR") { action -> client.command(action, view) }
+        }
+        TranscriptPanel(transcript)
     }
 }
 
@@ -111,7 +127,6 @@ internal fun MeetingControls(
         active -> "Sem orador"
         else -> "Microfone desligado"
     })
-    if (active && !speaking && available && view.turn?.phase != "REVOKING") Text("Modo passivo")
     if (coordinator) {
         when (view.state) {
             "WAITING" -> Button(onClick = { send("START", view, null) }, enabled = available) { Text("Iniciar reunião") }
@@ -178,5 +193,23 @@ internal fun MeetingControls(
             },
             dismissButton = { TextButton(onClick = { modal = null }) { Text("Voltar") } },
         )
+    }
+}
+
+@Composable
+internal fun CaptureStatus(quality: CaptureQuality?) {
+    val label = when (quality?.condition) {
+        "POSSIBLE_CAPTURE_FAILURE" -> "Possível falha de captação. Verifique o microfone do orador."
+        "AWAITING_SPEAKER" -> "Captação · aguardando orador"
+        "NORMAL_SILENCE" -> "Captação · silêncio"
+        "AUDIO_PRESENT" -> "Captação · áudio do orador recebido"
+        "OFF" -> return
+        else -> "Captação · sinais insuficientes ou vencidos"
+    }
+    Text(label, color = if (quality?.condition == "POSSIBLE_CAPTURE_FAILURE") MaterialTheme.colorScheme.error
+        else MaterialTheme.colorScheme.onSurface)
+    if (quality != null && quality.count > 0) {
+        Text("${quality.count} ${if (quality.count == 1) "sensor recente" else "sensores recentes"}",
+            style = MaterialTheme.typography.labelMedium)
     }
 }

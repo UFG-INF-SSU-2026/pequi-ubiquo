@@ -114,6 +114,121 @@ python -B -m unittest discover -s tests -v
 
 O aceite AC05 inclui transcrição, que segue no TF-09. A verificação em LAN física sem internet segue no TF-15. [Registro do TF-08](tickets/TF-08-audio-duravel.md)
 
+### Reprodução do ensaio do TF-09
+
+O ensaio TA09 usa a fala sintética em português brasileiro criada pelo roteiro do Marco 4. A referência textual fica no executor. O ensaio detecta a primeira amostra acima do limiar de início, fornece o restante do áudio em tempo real pela fila de ingresso e usa certificados e o PostgreSQL da bancada. Um APK ingressa na sala, desenha a transcrição e reconecta para verificar o histórico final. A aferição da diferença dos relógios usa sete consultas ADB. O relatório registra a menor ida e volta e a estimativa de erro correspondente. [Síntese de teste](../../marco-4/servidor/tests/voz-de-teste.ps1) · [Métricas e referência pt-BR](../processamento/tests/ta09_metrics.py)
+
+Use o SDK local para gerar e instalar o APK e o APK de instrumentação. Inicie dois AVDs Android 15 para rodar a regressão do TF-08 junto com o TF-09. Prepare uma instalação com `requirements.txt`, `requirements-amqp.txt` e `requirements-stt.txt` e as bibliotecas de GPU. O modelo já deve estar no disco da bancada. Os comandos seguintes usam Docker Desktop e ADB de loopback.
+
+```powershell
+# Da raiz Git, quando precisar gerar o WAV local
+$wav = Join-Path (Resolve-Path 'projeto-final/dados').Path 'ta09-pt.wav'
+powershell.exe -NoProfile -File marco-4/servidor/tests/voz-de-teste.ps1 -Saida $wav
+
+# Em projeto-final/mobile, com ANDROID_HOME e JAVA_HOME configurados
+.\gradlew.bat --offline :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
+
+# Em projeto-final/processamento, após instalar os APKs nos emuladores
+$env:HF_HUB_OFFLINE = '1'
+$env:TOWER_ANDROID_TEST_SERIAL = 'emulator-5564'
+$env:TOWER_ANDROID_TEST_PEER = 'emulator-5566'
+$env:TOWER_ADB = (Get-Command adb).Source
+$env:TOWER_STT_DEVICE = 'cuda'
+$env:TOWER_STT_MODEL_PATH = '<diretório local do checkpoint convertido>'
+$env:TOWER_STT_WAV = $wav
+$env:TOWER_STT_REPORT = Join-Path (Resolve-Path '../dados').Path 'ta09-resultados.json'
+& '../dados/venv/Scripts/python.exe' -B -m unittest discover -s tests -v
+```
+
+A primeira parcial mede o intervalo até o primeiro desenho a partir do início da fala. A latência contínua mede o intervalo da última amostra de cada janela até seu desenho e exclui a primeira parcial. O relatório contém p50, p95, máximo e número de amostras, inferência, espera, publicação, fila, áudio ainda sujeito a revisão e WER/CER do texto final. A referência de comparação é a decodificação do mesmo WAV inteiro com o mesmo checkpoint, sem janela incremental.
+
+Na regressão dos TF-10 e TF-11, a bancada passou a executar inferência em um fluxo separado do envio de áudio e do controle. O relatório passou a observar o atraso de envio da própria fixture. A verificação do histórico usa a notificação de dreno dos turnos antes de comparar os finais exibidos com os recuperados após reconectar.
+
+**Resultado em 30/11/2026.** Estação Windows x64 com RTX 5060 Ti, CUDA/FP16, faster-whisper 1.2.1 e CTranslate2 4.9.0. O checkpoint local era a revisão `0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf` do modelo convertido usado no Marco 4. O hash SHA-256 de `model.bin` era `e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da`. O carregamento levou 5,853 s e o aquecimento, 0,702 s.
+
+O WAV `ta09-pt.wav` tinha hash SHA-256 `87495bd69d133669395efef446949374b93c25d9c1249db2b8072a445d84043e` e 16,106 s de PCM após remover 120 ms iniciais. Houve três reproduções em um AVD Android 15 via ADB de loopback. A medição de diferença de relógios teve incerteza estimada em 14,67 ms. O APK desenhou 39 parciais e recuperou os finais ao conectar novamente.
+
+| Métrica | Amostras | p50 | p95 | Máximo |
+| --- | ---: | ---: | ---: | ---: |
+| Primeira parcial desde o início da fala | 3 | 2,659 s | 2,681 s | 2,681 s |
+| Latência contínua até o desenho | 36 | 0,763 s | 1,271 s | 1,322 s |
+| Espera após admissão do último frame da janela | 48 | 158,0 ms | 286,3 ms | 349,6 ms |
+| Inferência | 48 | 245,0 ms | 292,1 ms | 311,3 ms |
+| Publicação da parcial | 48 | 1,4 ms | 2,4 ms | 3,2 ms |
+| Áudio ainda sujeito a revisão | 48 | 1,100 s | 2,420 s | 2,420 s |
+| Mensagens adicionais na fila de áudio | 48 | 0 | 0 | 0 |
+
+O texto incremental teve WER de 3,57% e CER de 2,26% nas três reproduções. Foi omitido um `até` entre 28 palavras avaliadas. O mesmo WAV inteiro produziu WER e CER de 0% com o mesmo checkpoint. Os p95 ficaram abaixo de 3 s nesta bancada. As três medições de primeira parcial usam a mesma fala sintética. A avaliação com vozes do grupo, ruído e a LAN da apresentação continua nos TF-14 e TF-15.
+
+A suíte de 25 testes do processamento passou com os dois AVDs. Passaram também o caso adicional de lacuna irrecuperável, a repetição do TA09 com o WAV gerado da referência, seis testes JVM, cinco instrumentados de perfil, controles e microfone e a regressão do broker. O caso adicional pode ser repetido com `python -B -m unittest discover -s tests -p test_ingress_transport.py -k explicit_gap -v` no ambiente do processamento. [TA09](tickets/TF-09-transcricao-incremental.md)
+
+### Ensaios dos TF-10 e TF-11
+
+Os testes de voz usaram Whisper large-v3-turbo em CUDA/FP16 e a voz Microsoft Maria. O corpus pt-BR contém quatro pedidos explícitos e três controles de fala genérica, negação e citação. O Whisper produziu as variantes `Tower` e `Tauer`. Na passagem nominal, o ensaio enviou PCM em tempo real ao validador, passou pelo STT e pelo classificador e observou a oferta ao participante esperado. Os dois ACKs de atuação foram produzidos pela fixture. [Corpus](../processamento/tests/ta10-corpus.json) · [Teste integrado](../processamento/tests/test_ingress_transport.py)
+
+O teste do aviso usou quatro frames silenciosos do titular e sinais de dois dispositivos independentes, autenticados pelo RabbitMQ. Conferiu ausência de aviso com um só sensor, sinal vencido, espera sem titular e áudio ativo presente. A integração rejeitou um payload de telemetria com campo PCM. O snapshot da sala, a outbox e as tabelas de áudio foram conferidos. O detector Android também foi exercitado com silêncio, tom, nível constante, ruído branco e a fala pt-BR do corpus. [Detector e teste JVM](../mobile/app/src/test/java/br/ufg/towerai/PassiveMeterTest.kt)
+
+| Medição na bancada de 30/11/2026 | Resultado |
+| --- | --- |
+| Reconhecimento do TA10 | Quatro pedidos explícitos interpretados, zero acionamentos indevidos nos três controles e zero alvos errados no caso nominal. |
+| Troca nominal do TA10 | 5,383 s desde o início da fala e 36,13 ms da intenção validada até o ACK_ACTIVE simulado, em um caso. |
+| Complemento com modelo local | Qwen2.5-7B-Instruct Q4_K_M em CPU pelo llama.cpp confirmou “gostaria de passar a palavra para Ana Costa” em 4,89 s. O prazo do cliente foi ajustado de 3 s para 5,5 s. O pedido conserva 8 s de validade no orquestrador. |
+| Detector do TA11 | Quatro janelas pt-BR com VAD positivo e RMS entre −25,66 e −21,48 dBFS. |
+| Regressão do TA09 | p95 de 2,411 s até a primeira parcial e 0,340 s nas parciais contínuas. A primeira parcial teve três amostras e a latência contínua, 36. O atraso de envio da fixture teve p95 de 30,75 ms. |
+
+A primeira execução longa encontrou esgotamento de portas locais ao abrir conexões PostgreSQL a cada consulta. Os workers passaram a reutilizar uma conexão por loop, com transações independentes. A regressão confirma que a sessão permanece utilizável depois de rollback e que a reconexão do APK recupera os finais de todos os turnos drenados.
+
+Passaram 34 testes do processamento em 144,992 s, incluindo TA09, TA10 e a integração do TA11 com dois AVDs Android 15. O Gradle compilou os APKs e passou oito testes JVM. A instrumentação passou sete testes em 11,338 s. Q0 e a checagem do diff passaram no fechamento.
+
+Para preparar os áudios e repetir o TA10 e a regressão, parta da raiz Git com o ambiente do TF-09 disponível.
+
+```powershell
+$dados = (Resolve-Path 'projeto-final/dados').Path
+$env:TOWER_VOICE_CORPUS = Join-Path $dados 'ta10-audios'
+$env:TOWER_VOICE_REPORT = Join-Path $dados 'ta10-resultados.json'
+powershell.exe -NoProfile -File 'projeto-final/processamento/tests/sintetizar-ta10.ps1' -Saida $env:TOWER_VOICE_CORPUS
+$env:TOWER_PASSIVE_PCM = Join-Path $dados 'ta11-passive.pcm'
+$env:TOWER_SENSING_REPORT = Join-Path $dados 'ta11-resultados.txt'
+# Em projeto-final/processamento, com o checkpoint do TF-09 e o ambiente do Whisper ativos
+& '../dados/venv/Scripts/python.exe' -B -c 'from pathlib import Path; import os,sys; sys.path.insert(0,"tests"); from ta09_metrics import load_audio; Path(os.environ["TOWER_PASSIVE_PCM"]).write_bytes(load_audio(Path(os.environ["TOWER_VOICE_CORPUS"]) / "passar.wav")[0])'
+& '../dados/venv/Scripts/python.exe' -B -m unittest discover -s tests -v
+# Em projeto-final/mobile, com o SDK e o JDK do TF-09
+.\gradlew.bat --offline :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
+adb -s emulator-5564 shell am instrument -w -e class br.ufg.towerai.AcousticControlsTest,br.ufg.towerai.MeetingControlsTest,br.ufg.towerai.ProfileFlowTest,br.ufg.towerai.MicrophoneServiceTest br.ufg.towerai.finalapp.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Para o aceite físico, repita frases com todas as vozes, homônimos e ruído da sala. Registre a latência até o ACK_ACTIVE real e verifique a resposta do coordenador quando dois sensores detectam fala e o microfone ativo entrega silêncio. [TF-10](tickets/TF-10-intencao-e-nomes.md) · [TF-11](tickets/TF-11-sensoriamento-passivo.md) · [TF-15](tickets/TF-15-aceite-e-entrega.md)
+
+### Verificação do TF-12
+
+Bancada de 30/11/2026 com PostgreSQL 18.7, RabbitMQ 4.4.1, Python 3.14 e dois AVDs Android 15. A suíte do processamento passou 39 testes em 158,914 s, incluindo as regressões de áudio e voz do TF-09 e do TF-10. O caso facultativo com Qwen rodou separadamente. O Gradle compilou o APK e passou oito testes JVM. A instrumentação passou oito testes, incluindo o diálogo de autorização de ata parcial.
+
+| Caso do TA12 | Resultado |
+| --- | --- |
+| Ata completa | Após pausa, retomada e fim do último turno curto, o orquestrador aguardou o ACK de parada e os recibos duráveis de todos os turnos. O snapshot foi congelado antes da geração. O fechamento foi publicado depois da persistência do PDF, da versão e do SHA-256. |
+| Ata parcial | Após 12 s, o aviso manteve a barreira de encerramento. Uma lacuna irrecuperável exigiu autorização explícita do coordenador. A autorização ficou registrada e o PDF exibiu a condição parcial e o intervalo ausente. |
+| Falha e recuperação | Uma falha de renderização foi injetada. A tentativa seguinte usou o mesmo snapshot e a mesma versão com outro identificador de job. O PDF salvo manteve o SHA-256 registrado. |
+| Fronteira de acesso | O salvamento local recusou a cópia de um artefato com conteúdo adulterado. A rota de ingresso respondeu `404 ROUTE_UNKNOWN` à tentativa de obter o PDF por HTTPS com certificado de sala válido. A abertura da aplicação local Tk foi verificada na bancada. |
+| Evidência e modelo | Quatro testes de ata passaram, incluindo a pauta fictícia com Qwen2.5-7B-Instruct Q4_K_M em CPU por loopback via llama.cpp. A decisão de publicar o manual e a ação atribuída a Ana Costa até sexta-feira estavam na transcrição. O validador rejeitou citações inventadas e um responsável identificado apenas por substring. |
+| Inspeção do PDF | `pdfinfo` confirmou o formato A4 dos três exemplos. A inspeção visual da ata completa, da parcial e da gerada pelo Qwen conferiu títulos, aviso de lacuna e apêndice de citações. |
+
+Para repetir, prepare as dependências, os serviços locais e o modelo conforme as instruções do processamento. Use o ambiente do TF-09 para a regressão completa com voz e áudio. [Processamento](../processamento/README.md) · [Testes do modelo e do PDF](../processamento/tests/test_minutes.py) · [Integração com broker e banco](../processamento/tests/test_ingress_transport.py) · [Teste do APK](../mobile/app/src/androidTest/java/br/ufg/towerai/MinutesPanelTest.kt)
+
+```powershell
+# Em projeto-final/processamento, com o ambiente de integração preparado
+python -B -m unittest discover -s tests -v
+$env:TOWER_MINUTES_SAMPLE_DIR = (Resolve-Path '../dados').Path
+python -B -m unittest discover -s tests -p test_ingress_transport.py -k minutes_ -v
+# Com o llama-server do teste iniciado em loopback nessa porta
+$env:TOWER_MINUTES_TEST_URL = 'http://127.0.0.1:8081'
+python -B -m unittest discover -s tests -p test_minutes.py -v
+# Em projeto-final/mobile, com o SDK e o JDK configurados
+.\gradlew.bat --offline :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
+adb -s emulator-5564 shell am instrument -w -e class br.ufg.towerai.AcousticControlsTest,br.ufg.towerai.MeetingControlsTest,br.ufg.towerai.ProfileFlowTest,br.ufg.towerai.MicrophoneServiceTest,br.ufg.towerai.MinutesPanelTest br.ufg.towerai.finalapp.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Os exemplos usam dados fictícios e ficam no diretório local ignorado pelo Git. A validação com quatro celulares físicos e dois computadores na LAN da sala sem internet segue no TF-15. [TF-12](tickets/TF-12-dreno-e-ata.md) · [TF-15](tickets/TF-15-aceite-e-entrega.md)
+
 ## Cenários de aceite do projeto final
 
 Os cenários estão **planejados**. Cada ticket pode exercitar uma parte com testes de domínio, contrato ou integração antes do ensaio completo. Registrar versão, host, versões do Android, relógio de medição, parâmetros, ações, resultados e links de evidência.

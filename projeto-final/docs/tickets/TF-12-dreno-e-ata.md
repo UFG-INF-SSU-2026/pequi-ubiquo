@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Concluído |
 | Área | processamento |
 | Depende de | [TF-06](TF-06-controle-de-turno.md), [TF-08](TF-08-audio-duravel.md), [TF-09](TF-09-transcricao-incremental.md) |
 | Rastreabilidade | RF03, RF07, RF08, RF14, RF17, RNF01, RNF05, RNF08, RNF14, RNF16 |
@@ -33,4 +33,6 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+Executado em bancada em 30/11/2026 sobre o TF-11 local, na base Git `b8dd87a`. O Q0 de abertura identificou 11 tickets concluídos. O orquestrador espera o ACK de parada, a reconciliação do áudio até o corte e o recibo durável do STT de todos os turnos. A autorização de ata parcial é explícita e fica registrada com as lacunas. O processo gera o PDF local com ReportLab e permite salvar uma cópia pela aplicação no computador de processamento.
+
+TA12 verificou o fechamento completo e parcial, a preservação do snapshot após falha de renderização, a relação entre PDF e SHA-256 e a restrição de acesso ao arquivo. A pauta fictícia passou com o Qwen local e os três PDFs de teste foram inspecionados. Os comandos, o ambiente e os resultados estão no registro de evidência. O ensaio com os quatro aparelhos físicos permanece no TF-15. [Evidência do TA12](../testes-e-evidencias.md#verificação-do-tf-12) · [Acervo](../ACERVO.md) · [Índice de tickets](README.md)

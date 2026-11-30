@@ -62,9 +62,10 @@ class PostgresTests(PostgresFixture):
             start_turn(tx)
             raise RuntimeError("interrupção")
 
-        with self.assertRaisesRegex(RuntimeError, "interrupção"):
-            self.store.apply_once(self.room_id, "orquestrador", event_id, crash_before_commit)
-        self.assertEqual(self.store.apply_once(self.room_id, "orquestrador", event_id, start_turn), (True, None))
+        with self.store.session():
+            with self.assertRaisesRegex(RuntimeError, "interrupção"):
+                self.store.apply_once(self.room_id, "orquestrador", event_id, crash_before_commit)
+            self.assertEqual(self.store.apply_once(self.room_id, "orquestrador", event_id, start_turn), (True, None))
         docker("restart", self.container)
         type(self).wait_for_db()
         recovered = Store(self.dsn)

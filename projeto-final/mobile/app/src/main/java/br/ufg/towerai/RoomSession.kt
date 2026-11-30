@@ -18,6 +18,12 @@ import java.util.UUID
 internal data class RoomMember(val device: String, val name: String, val available: Boolean)
 internal data class RoomTurn(val token: TurnToken, val device: String, val phase: String)
 internal data class RoomSnapshot(val version: Long, val state: String, val members: List<RoomMember>, val turn: RoomTurn?)
+internal data class VoicePrompt(val id: String, val turn: TurnToken, val version: Long, val reason: String,
+                                val candidates: List<RoomMember>, val expires: Instant)
+internal data class CaptureQuality(val condition: String, val count: Int, val version: Long, val expires: Instant)
+internal data class MinutesStatus(val stage: String, val reason: String?, val version: Long, val complete: Boolean?,
+                                  val losses: List<String>)
+private data class SensedSample(val reading: AmbientReading, val version: Long, val time: Instant)
 
 internal class RoomSession(
     private val room: JoinedRoom,
@@ -31,8 +37,31 @@ internal class RoomSession(
     val snapshot = state.asStateFlow()
     private val failure = MutableStateFlow<String?>(null)
     val feedback = failure.asStateFlow()
+    private val transcriptFeed = TranscriptFeed()
+    val transcript = transcriptFeed.state
+    val drainedTurns = transcriptFeed.drainedTurns
+    private var historyRequest: String? = null
+    private val pendingVoice = MutableStateFlow<VoicePrompt?>(null)
+    val voicePrompt = pendingVoice.asStateFlow()
+    private val currentQuality = MutableStateFlow<CaptureQuality?>(null)
+    val quality = currentQuality.asStateFlow()
+    private val finalization = MutableStateFlow<MinutesStatus?>(null)
+    val minutes = finalization.asStateFlow()
+    private val sensed = Channel<SensedSample>(Channel.CONFLATED)
+    private var sampleSequence = 0L
 
     fun command(action: String, view: RoomSnapshot, target: String? = null) {
+        queueCommand(action, view, target, null)
+    }
+
+    fun replyVoice(prompt: VoicePrompt, target: String?, confirm: Boolean) {
+        val view = state.value ?: return
+        if (pendingVoice.value != prompt || !matchesPrompt(view, prompt)) return
+        pendingVoice.value = null
+        queueCommand(if (confirm) "CONFIRM_VOICE" else "CANCEL_VOICE", view, target, prompt.id)
+    }
+
+    private fun queueCommand(action: String, view: RoomSnapshot, target: String?, promptId: String?) {
         if (state.value != view) {
             failure.value = "O estado da sala mudou. Confira o turno atual."
             return
@@ -40,6 +69,7 @@ internal class RoomSession(
         val message = envelope().put("action", action).put("actor_id", room.deviceId)
             .put("expected_room_version", view.version)
         if (target != null) message.put("target_device_id", target)
+        if (promptId != null) message.put("clarification_id", promptId)
         view.turn?.let { message.put("expected_turn_id", it.token.id).put("expected_token_version", it.token.version) }
         if (!actions.trySend(message).isSuccess) failure.value = "Aguarde a sincronização da sala."
     }
@@ -47,6 +77,9 @@ internal class RoomSession(
     fun disconnected() {
         MicrophoneService.instance?.disarm()
         audio.sealSession(session)
+        pendingVoice.value = null
+        currentQuality.value = null
+        finalization.value = null
         state.value = null
     }
 
@@ -58,6 +91,7 @@ internal class RoomSession(
                     deliver.confirmSelect()
                     deliver.publish("room.command", envelope().put("action", "GET_STATE")
                         .put("actor_id", room.deviceId).put("expected_room_version", 0))
+                    deliver.publish("room.command", requestHistory(0))
                     var nextHeartbeat = 0L
                     var lastAvailable: Boolean? = null
                     while (isActive && connection.isOpen) {
@@ -66,10 +100,13 @@ internal class RoomSession(
                         if (!MicrophoneService.isCapturing.value) {
                             authorization.clear()
                             audio.sealSession(session)
+                            pendingVoice.value = null
                         }
+                        if (pendingVoice.value?.expires?.isBefore(Instant.now()) == true) pendingVoice.value = null
+                        if (currentQuality.value?.expires?.isBefore(Instant.now()) == true) currentQuality.value = null
                         if (now >= nextHeartbeat || available != lastAvailable) {
                             val message = envelope().put("device_id", room.deviceId)
-                                .put("session_id", session).put("available", available)
+                                .put("session_id", session).put("available", available).put("passive_capable", true)
                             authorization.current?.let {
                                 message.put("turn_id", it.id).put("token_version", it.version)
                                     .put("last_produced_chunk_seq", audio.progress(it).produced)
@@ -85,15 +122,36 @@ internal class RoomSession(
                             val message = JSONObject(event.body.decodeToString())
                             if (message.optInt("schema_version") == 2 && message.optString("room_id") == room.roomId &&
                                 message.optString("device_id") == room.deviceId) {
-                                consume(message)?.let { deliver.publish("device.ack", it) }
+                                consume(message)?.let {
+                                    deliver.publish(if (it.has("ack")) "device.ack" else "room.command", it)
+                                }
                             }
                             deliver.basicAck(event.envelope.deliveryTag, false)
                         }
+                        val live = deliver.basicGet("q.device.live.${room.deviceId}", false)
+                        if (live != null) {
+                            val message = runCatching { JSONObject(live.body.decodeToString()) }.getOrNull()
+                            if (message?.optInt("schema_version") == 2 && message.optString("room_id") == room.roomId) {
+                                if (message.optString("command") == "STT_DRAINED") {
+                                    transcriptFeed.drain(message.getString("turn_id"))
+                                } else transcriptLine(message)?.let(transcriptFeed::accept)
+                            }
+                            deliver.basicAck(live.envelope.deliveryTag, false)
+                        }
                         val frame = audio.next(session, authorization.current)
+                        val sample = sensed.tryReceive().getOrNull()
+                        if (sample != null && MicrophoneService.isSensing.value &&
+                            state.value?.version == sample.version && allowsSensing(state.value)) {
+                            deliver.publish("sensing.ambient", envelope().put("device_id", room.deviceId)
+                                .put("session_id", session).put("room_version", sample.version)
+                                .put("timestamp_utc", sample.time.toString()).put("sample_seq", sampleSequence++)
+                                .put("sensor_mode", "PASSIVE_SENSING").put("rms_dbfs", sample.reading.dbfs)
+                                .put("voice_activity_detected", sample.reading.speech).put("used_in_minutes", false), false)
+                        }
                         if (frame != null) {
                             audio.attempt(frame, session)
                             audioChannel.publish(frame)
-                        } else if (event == null) delay(50)
+                        } else if (event == null && live == null) delay(50)
                     }
                 }
             }
@@ -127,13 +185,84 @@ internal class RoomSession(
     private suspend fun consume(message: JSONObject): JSONObject? {
         val command = message.getString("command")
         when (command) {
+            "TRANSCRIPT_HISTORY" -> {
+                if (message.optString("correlation_id") != historyRequest) return null
+                historyRequest = null
+                val entries = message.getJSONArray("segments")
+                for (index in 0 until entries.length()) {
+                    transcriptLine(entries.getJSONObject(index))?.let(transcriptFeed::accept)
+                }
+                if (message.getBoolean("more") && entries.length() > 0) {
+                    return requestHistory(entries.getJSONObject(entries.length() - 1).getLong("final_sequence"))
+                }
+            }
             "ROOM_STATE" -> {
                 val next = view(message.getJSONObject("snapshot"))
                 if (next.version >= (state.value?.version ?: -1)) {
+                    if (next.version != state.value?.version || !allowsSensing(next)) {
+                        MicrophoneService.instance?.stopSensing()
+                        sensed.tryReceive()
+                    }
                     state.value = next
+                    pendingVoice.value?.let { if (!matchesPrompt(next, it)) pendingVoice.value = null }
+                    if (currentQuality.value?.version != next.version) currentQuality.value = null
                     next.turn?.takeIf { it.device == room.deviceId && it.phase == "CURRENT" }
                         ?.token?.takeIf { it == authorization.current }?.let(audio::activate)
                 }
+            }
+            "MODE_PASSIVE_SENSING" -> {
+                val version = message.getLong("room_version")
+                if (state.value?.version != version || !allowsSensing(state.value) || authorization.current != null) return null
+                val deadline = authorization.deadline(message.optString("session_id"), message.optString("correlation_id"),
+                    message.optLong("lease_duration_ms")) ?: return null
+                val service = MicrophoneService.instance ?: return null
+                val meter = PassiveMeter { sensed.trySend(SensedSample(it, version, Instant.now())) }
+                service.sense(deadline, meter::append)
+            }
+            "VOICE_PROMPT" -> {
+                val items = message.getJSONArray("candidates")
+                val candidates = (0 until items.length()).map { index ->
+                    val item = items.getJSONObject(index)
+                    RoomMember(item.getString("device_id"), item.getString("name"), item.getBoolean("available"))
+                }
+                val prompt = VoicePrompt(message.getString("clarification_id"),
+                    TurnToken(message.getString("turn_id"), message.getLong("token_version")),
+                    message.getLong("room_version"), message.getString("reason"), candidates,
+                    Instant.parse(message.getString("expires_at")))
+                state.value?.let { if (matchesPrompt(it, prompt)) pendingVoice.value = prompt }
+            }
+            "VOICE_FEEDBACK" -> {
+                val current = state.value?.turn
+                if (current?.device != room.deviceId || current.token.id != message.optString("turn_id") ||
+                    state.value?.version != message.optLong("room_version")) return null
+                failure.value = when (message.optString("reason")) {
+                    "GIVEN_NAME_REQUIRED" -> "Diga o nome cadastrado completo, incluindo o nome composto."
+                    "SURNAME_REQUIRED" -> "Diga também um sobrenome da pessoa."
+                    "UNAVAILABLE" -> "A pessoa indicada está indisponível para falar."
+                    else -> "Nome não encontrado. Diga um nome mais específico."
+                }
+            }
+            "CAPTURE_QUALITY" -> {
+                if (room.role != "COORDINATOR") return null
+                val expires = Instant.parse(message.getString("expires_at"))
+                if (expires.isAfter(Instant.now())) {
+                    currentQuality.value = CaptureQuality(message.getString("condition"),
+                        message.getInt("recent_passive_devices"), message.getLong("room_version"), expires)
+                }
+            }
+            "MINUTES_STATUS" -> {
+                val version = message.getLong("room_version")
+                if (version < (state.value?.version ?: -1)) return null
+                val gaps = message.optJSONArray("losses")
+                val losses = (0 until (gaps?.length() ?: 0)).map { index ->
+                    val item = checkNotNull(gaps).getJSONObject(index)
+                    val turn = item.getLong("turn")
+                    if (item.optString("cause") == "UNKNOWN_TAIL") "Turno $turn · trecho final de extensão desconhecida"
+                    else "Turno $turn · frames ${item.getLong("first_seq")} a ${item.getLong("last_seq")} ausentes"
+                }
+                finalization.value = MinutesStatus(message.getString("status"),
+                    message.optString("reason").takeUnless { it == "" || it == "null" }, version,
+                    if (message.has("complete")) message.getBoolean("complete") else null, losses)
             }
             "room.command.result" -> {
                 failure.value = when (message.optString("status")) {
@@ -162,7 +291,10 @@ internal class RoomSession(
             }
             "REVOKE_TOKEN" -> {
                 val token = TurnToken(message.getString("turn_id"), message.getLong("token_version"))
-                if (authorization.revoke(token)) MicrophoneService.instance?.stopCapture()
+                if (authorization.revoke(token) && MicrophoneService.isCapturing.value) {
+                    MicrophoneService.instance?.stopCapture()
+                }
+                pendingVoice.value = null
                 audio.seal(token)
                 val progress = audio.progress(token)
                 return ack(token, "ACK_REVOKED", message.getString("correlation_id"))
@@ -190,6 +322,24 @@ internal class RoomSession(
         }
         return null
     }
+
+    private fun matchesPrompt(view: RoomSnapshot, prompt: VoicePrompt): Boolean =
+        view.version == prompt.version && view.state == "ACTIVE" && view.turn?.device == room.deviceId &&
+            view.turn.phase == "CURRENT" && view.turn.token == prompt.turn && prompt.expires.isAfter(Instant.now())
+
+    private fun allowsSensing(view: RoomSnapshot?): Boolean = view?.state == "ACTIVE" && view.turn?.device != room.deviceId
+
+    private fun requestHistory(after: Long): JSONObject = envelope().put("action", "GET_TRANSCRIPT")
+        .put("actor_id", room.deviceId).put("after_final_sequence", after)
+        .also { historyRequest = it.getString("message_id") }
+
+    private fun transcriptLine(data: JSONObject): TranscriptLine? = runCatching {
+        val status = data.getString("status")
+        if (status !in setOf("PARTIAL", "FINAL")) return null
+        TranscriptLine(data.getString("turn_id"), data.getLong("token_version"), data.getString("segment_id"),
+            data.getLong("revision"), data.getString("speaker"), data.getString("text"), data.getLong("start_ms"),
+            data.optLong("source_end_ms", data.getLong("end_ms")), status == "FINAL")
+    }.getOrNull()
 
     private fun ack(token: TurnToken, action: String, correlation: String) = envelope()
         .put("device_id", room.deviceId).put("ack", action).put("turn_id", token.id)

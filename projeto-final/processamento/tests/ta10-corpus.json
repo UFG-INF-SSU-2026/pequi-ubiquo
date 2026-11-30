@@ -1,0 +1,9 @@
+[
+  {"id": "passar", "text": "Táuer, passe a palavra para Maria Eduarda Costa.", "intent": "HANDOFF", "name": "maria eduarda costa"},
+  {"id": "devolver", "text": "Táuer, devolva a palavra ao coordenador.", "intent": "RETURN_TO_COORDINATOR"},
+  {"id": "fala", "text": "Táuer, encerrar minha fala.", "intent": "RELEASE_TURN"},
+  {"id": "fim", "text": "Táuer, encerre a reunião.", "intent": "END"},
+  {"id": "generico", "text": "Estou encerrando os comentários.", "intent": "NONE"},
+  {"id": "negado", "text": "Táuer, não encerre a reunião.", "intent": "NONE"},
+  {"id": "citacao", "text": "Como exemplo a frase foi Táuer, encerre a reunião.", "intent": "NONE"}
+]

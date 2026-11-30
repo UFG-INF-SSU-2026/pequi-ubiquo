@@ -1,16 +1,19 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-import psycopg
 from psycopg.rows import dict_row
 from tower_persistence.store import RoomTransaction
+from tower_stt.storage import final_page
+from tower_intent import commands as voice
+from tower_minutes import finalize
 
-from . import audio
+from . import audio, sensing
 
 
 LEASE_MS = 6000
+PASSIVE_LEASE_MS = 4500
 PRESENCE_MAX_AGE = timedelta(seconds=5)
-ADMIN_ACTIONS = {"START", "PAUSE", "RESUME", "END", "RECLAIM_TOKEN"}
+ADMIN_ACTIONS = {"START", "PAUSE", "RESUME", "END", "RECLAIM_TOKEN", finalize.RETRY_ACTION, finalize.PARTIAL_ACTION}
 ROUTES = {"room.command", "device.ack", "device.heartbeat"}
 
 
@@ -31,9 +34,10 @@ class RoomControl:
     def __init__(self, store, clock=lambda: datetime.now(timezone.utc)):
         self.store = store
         self.clock = clock
+        self.monitors = {}
 
     def _connect(self):
-        return psycopg.connect(self.store.dsn)
+        return self.store.connection()
 
     def snapshot(self, room_id):
         with self._connect() as conn:
@@ -56,12 +60,21 @@ class RoomControl:
                 return session.heartbeat(device, message)
             if route == "device.ack":
                 return session.acknowledge(device, message)
+            if message.get("action") == "GET_TRANSCRIPT":
+                after = message.get("after_final_sequence", 0)
+                if type(after) is not int or not 0 <= after < 2**63:
+                    return "INVALID"
+                items, more = final_page(tx.conn, room_id, after)
+                session.notify(device, "TRANSCRIPT_HISTORY", after_final_sequence=after,
+                               segments=items, more=more, correlation_id=identifier)
+                return "ACCEPTED"
             result = session.command(device, message)
             session.notify(device, "room.command.result", correlation_id=identifier,
                            status=result, current_room_version=session.room["room_version"])
             if message.get("action") == "GET_STATE" or result != "ACCEPTED":
                 session.notify(device, "ROOM_STATE", snapshot=session.snapshot())
             if message.get("action") == "GET_STATE":
+                finalize.emit_status(session, device)
                 for (turn_id,) in tx.conn.execute(
                     """SELECT turn_id FROM speaking_turns
                        WHERE room_id=%s AND device_id=%s AND cut_seq IS NOT NULL
@@ -80,7 +93,58 @@ class RoomControl:
         with self._connect() as conn:
             conn.execute("SELECT 1 FROM rooms WHERE room_id=%s FOR UPDATE", (room_id,))
             state = RoomState(conn, room_id, self.clock(), RoomTransaction(conn, room_id))
-            return audio.admit(state, device, parsed, pcm)
+            result = audio.admit(state, device, parsed, pcm)
+            active = (result == "ADMITTED" and state.turn and state.turn["phase"] == "CURRENT"
+                      and state.turn["turn_id"] == parsed["turn_id"])
+        if active:
+            self._monitor(room_id).active(parsed["turn_id"], parsed["chunk_seq"], sensing.pcm_dbfs(pcm), state.now)
+        return result
+
+    def _monitor(self, room_id):
+        if room_id not in self.monitors:
+            self.monitors[room_id] = sensing.Monitor()
+        return self.monitors[room_id]
+
+    def receive_ambient(self, room_id, device, payload):
+        now = self.clock()
+        reading = sensing.parse_ambient(room_id, device, payload, now)
+        if reading is None:
+            return False
+        with self._connect() as conn:
+            state = RoomState(conn, room_id, now)
+            member = state.members.get(device)
+            if (not state.passive_allowed(device) or not member or member["session_id"] != reading["session_id"]
+                    or state.room["room_version"] != reading["room_version"]):
+                return False
+        self._monitor(room_id).passive(device, reading["session_id"], reading["rms_dbfs"],
+                                       reading["voice_activity_detected"],
+                                       min(now, datetime.fromisoformat(reading["timestamp_utc"])), reading["sample_seq"],
+                                       reading["room_version"])
+        return True
+
+    def receive_intent(self, room_id, message):
+        identifier = message.get("message_id")
+        correlation = message.get("correlation_id")
+        if (message.get("room_id") != room_id or message.get("schema_version") != 2
+                or not isinstance(correlation, str) or not 1 <= len(correlation) <= 96
+                or identifier != f"{correlation}:result"):
+            return "INVALID"
+        accepted, result = self.store.apply_once(
+            room_id, "voice", identifier,
+            lambda tx: voice.accept_result(RoomState(tx.conn, room_id, self.clock(), tx), message),
+        )
+        return result if accepted else "DUPLICATE"
+
+    def receive_minutes(self, room_id, route, message):
+        identifier = message.get("message_id")
+        if (route not in finalize.RESULT_ROUTES or message.get("room_id") != room_id or message.get("schema_version") != 2
+                or not isinstance(identifier, str) or not 1 <= len(identifier) <= 128):
+            return "INVALID"
+        accepted, outcome = self.store.apply_once(
+            room_id, "minutes-result", identifier,
+            lambda tx: finalize.result(RoomState(tx.conn, room_id, self.clock(), tx), route, message),
+        )
+        return outcome if accepted else "DUPLICATE"
 
     def tick(self, room_id):
         """Expired leases trigger a revocation. They never authorize a replacement."""
@@ -92,6 +156,21 @@ class RoomControl:
                     and state.turn["lease_deadline"] <= state.now):
                 state.begin_revoke(None)
                 state.broadcast()
+            voice.collect(state)
+            finalize.advance(state)
+            monitors = {key: member["session_id"] for key, member in state.members.items()
+                        if state.passive_allowed(key)}
+            current = state.turn["turn_id"] if state.turn and state.turn["phase"] == "CURRENT" else None
+            phase = state.room["state"]
+            condition, count = self._monitor(room_id).condition(
+                phase, current, monitors, state.now, state.room["room_version"],
+            )
+            if phase == "ACTIVE" and state.turn and not current:
+                condition = "UNKNOWN"
+            coordinator = next((key for key, member in state.members.items()
+                                if state.is_coordinator(key) and member["seen_at"] is not None
+                                and member["seen_at"] >= state.now - PRESENCE_MAX_AGE), None)
+            return coordinator, condition, count, current, state.room["room_version"], state.now
 
     def recover(self, room_id):
         def apply(tx):
@@ -128,6 +207,10 @@ class RoomState:
     def eligible(self, device):
         member = self.members.get(device)
         return bool(member and member["available"] and member["seen_at"] >= self.now - PRESENCE_MAX_AGE)
+
+    def passive_allowed(self, device):
+        return (self.room["state"] == "ACTIVE" and self.eligible(device)
+                and (self.turn is None or self.turn["device_id"] != device))
 
     def snapshot(self):
         names = ("device_id", "turn_id", "phase", "token_version", "grant_message_id", "revoke_message_id")
@@ -193,17 +276,21 @@ class RoomState:
             self.notify(turn["device_id"], "REVOKE_TOKEN", correlation_id=turn["revoke_message_id"],
                         turn_id=turn["turn_id"], token_version=turn["token_version"])
 
-    def command(self, device, message):
+    def command(self, device, message, *, voice_confirmed=False):
         action = message.get("action")
         if action == "GET_STATE":
             return "ACCEPTED"
         version = message.get("expected_room_version")
         if type(version) is not int or version != self.room["room_version"]:
             return "STALE_STATE"
+        if action in ("CONFIRM_VOICE", "CANCEL_VOICE"):
+            return voice.reply(self, device, message)
         state, turn = self.room["state"], self.turn
         coordinator = self.is_coordinator(device)
         if not isinstance(action, str) or (action in ADMIN_ACTIONS and not coordinator):
             return "REJECTED"
+        if action in (finalize.RETRY_ACTION, finalize.PARTIAL_ACTION):
+            return finalize.act(self, device, action)
         if (action, state) in {("START", "WAITING"), ("RESUME", "PAUSED")} and not turn:
             if not self.eligible(device):
                 return "TARGET_UNAVAILABLE"
@@ -220,6 +307,7 @@ class RoomState:
             self.begin_revoke(None, "PAUSED")
         elif action == "END" and state in {"WAITING", "ACTIVE", "PAUSED", "RECOVERING"}:
             self.begin_revoke(None, "FINALIZING")
+            finalize.start(self, device, verbal=voice_confirmed)
         elif action in {"HANDOFF", "RECLAIM_TOKEN", "RELEASE_TURN"} and state == "ACTIVE":
             return self.transfer(device, coordinator, action, message)
         else:
@@ -347,4 +435,7 @@ class RoomState:
                             lease_duration_ms=LEASE_MS, correlation_id=nonce, session_id=session)
         if changed or availability_changed:
             self.broadcast()
+        if self.passive_allowed(device) and message.get("passive_capable") is True:
+            self.notify(device, "MODE_PASSIVE_SENSING", correlation_id=nonce, session_id=session,
+                        lease_duration_ms=PASSIVE_LEASE_MS)
         return "ACCEPTED"

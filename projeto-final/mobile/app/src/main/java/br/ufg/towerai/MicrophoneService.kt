@@ -68,8 +68,22 @@ class MicrophoneService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    internal suspend fun capture(deadline: Long, onSamples: (ShortArray, Int) -> Unit = { _, _ -> }): Boolean =
+        record(deadline, false, onSamples)
+
+    internal suspend fun sense(deadline: Long, onSamples: (ShortArray, Int) -> Unit): Boolean {
+        synchronized(lock) {
+            if (sensing.value && expiresAt > SystemClock.elapsedRealtime()) {
+                expiresAt = maxOf(expiresAt, deadline)
+                return true
+            }
+            if (capturing.value) return false
+        }
+        return record(deadline, true, onSamples)
+    }
+
     @SuppressLint("MissingPermission")
-    internal suspend fun capture(deadline: Long, onSamples: (ShortArray, Int) -> Unit = { _, _ -> }): Boolean {
+    private suspend fun record(deadline: Long, passive: Boolean, onSamples: (ShortArray, Int) -> Unit): Boolean {
         val ready = CompletableDeferred<Boolean>()
         val audio = synchronized(lock) {
             if (!available.value || deadline <= SystemClock.elapsedRealtime() || !permission()) return false
@@ -109,7 +123,7 @@ class MicrophoneService : Service() {
                             if (size > 0) {
                                 onSamples(samples, size)
                                 if (!ready.isCompleted) {
-                                    capturing.value = true
+                                    if (passive) sensing.value = true else capturing.value = true
                                     ready.complete(true)
                                 }
                             }
@@ -156,6 +170,11 @@ class MicrophoneService : Service() {
             audio.release()
         }
         capturing.value = false
+        sensing.value = false
+    }
+
+    internal fun stopSensing() = synchronized(lock) {
+        if (sensing.value) stopCapture()
     }
 
     internal fun disarm() {
@@ -181,7 +200,9 @@ class MicrophoneService : Service() {
             private set
         private val available = MutableStateFlow(false)
         private val capturing = MutableStateFlow(false)
+        private val sensing = MutableStateFlow(false)
         internal val isAvailable = available.asStateFlow()
         internal val isCapturing = capturing.asStateFlow()
+        internal val isSensing = sensing.asStateFlow()
     }
 }

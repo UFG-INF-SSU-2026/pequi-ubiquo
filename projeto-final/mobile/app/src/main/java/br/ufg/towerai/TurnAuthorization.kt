@@ -16,15 +16,19 @@ internal class TurnAuthorization(private val session: String, private val clock:
     }
 
     fun authorize(token: TurnToken, responseSession: String, nonce: String, duration: Long, renew: Boolean): Long? {
-        if (session != responseSession || duration !in 1..6_000) return null
         if (renew && current != token) return null
         if (!renew && (token.version <= highestVersion || current != null)) return null
-        val deadline = (requests[nonce] ?: return null) + duration
-        if (deadline <= clock() || (renew && deadline <= expiresAt)) return null
+        val deadline = deadline(responseSession, nonce, duration) ?: return null
+        if (renew && deadline <= expiresAt) return null
         highestVersion = maxOf(highestVersion, token.version)
         expiresAt = deadline
         current = token
         return deadline
+    }
+
+    fun deadline(responseSession: String, nonce: String, duration: Long): Long? {
+        if (session != responseSession || duration !in 1..6_000) return null
+        return ((requests[nonce] ?: return null) + duration).takeIf { it > clock() }
     }
 
     fun revoke(token: TurnToken): Boolean {

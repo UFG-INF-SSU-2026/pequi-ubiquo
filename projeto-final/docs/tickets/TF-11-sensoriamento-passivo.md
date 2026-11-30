@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Concluído |
 | Área | mobile, broker e processamento |
 | Depende de | [TF-07](TF-07-controles-android.md), [TF-08](TF-08-audio-duravel.md) |
 | Rastreabilidade | RF06, RF12, RNF02, RNF05, RNF10, RNF13 |
@@ -33,4 +33,14 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+Implementado em 30/11/2026 sobre o TF-09 local, com base Git `b8dd87a`. O Codex integrou o AudioRecord à extração de RMS/VAD, validou as filas efêmeras e mediu a resposta do detector com sinais controlados. Q0 inicial indicou nove tickets concluídos.
+
+| Controle | Resultado |
+| --- | --- |
+| Requisitos exercitados | RF06, RF12, RNF02, RNF05, RNF10 e RNF13 no fluxo passivo. O ensaio cobre parte de AC06 e AC10. |
+| Q0 final | Ficha e índice atualizados. |
+| TA11 · Q1 e Q2 | Casos de espera sem orador, silêncio normal, leitura vencida, áudio presente e combinação positiva. O cartão do coordenador mostrou as condições esperadas no Android. |
+| TA11 · Q3 | No RabbitMQ, somente o coordenador recebeu o aviso ao combinar dois sensores e silêncio ativo. O validador recusou telemetria com PCM. O banco e o snapshot de teste conservaram a separação dos dados de monitoramento. Na regressão com dois Androids, o APK observador publicou os indicadores pelo transporte real. |
+| TA11 · Q5 | O detector reconheceu quatro janelas de 1 s no WAV pt-BR, com RMS entre −25,66 e −21,48 dBFS. Silêncio, nível constante e ruído branco controlado permaneceram sem VAD positivo. |
+
+Os parâmetros de bancada são dois sensores recentes, leituras de até 4 s, RMS passivo mínimo de −42 dBFS com VAD positivo e quatro frames ativos consecutivos em até −46 dBFS. Calibração, falsos avisos e consumo em quatro aparelhos físicos continuam no TF-14 e no TF-15. [Ensaios e comandos](../testes-e-evidencias.md#ensaios-dos-tf-10-e-tf-11) · [Índice de tickets](README.md)

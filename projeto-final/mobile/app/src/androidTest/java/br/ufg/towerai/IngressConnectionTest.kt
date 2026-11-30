@@ -102,7 +102,7 @@ class IngressConnectionTest {
                     control.command("START", initial)
                     val first = awaitSpeaking(control, room, -1)
                     val target = first.members.single { it.device != room.deviceId }
-                    delay(790)
+                    delay(3800) // Allow the observing APK to publish a one-second passive reading.
                     control.command("HANDOFF", checkNotNull(control.snapshot.value), target.device)
                     await(control, "primeiro turno do participante") { it.turn?.device == target.device }
                     val recovered = await(control, "participante reconectado sem turno") {

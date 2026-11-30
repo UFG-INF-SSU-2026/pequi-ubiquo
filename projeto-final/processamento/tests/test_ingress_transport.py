@@ -1,4 +1,5 @@
 import base64
+import importlib.metadata
 import json
 import os
 import shutil
@@ -11,12 +12,12 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from http.client import HTTPSConnection
 from pathlib import Path
 from queue import Queue
-from threading import Thread
+from threading import Event, Thread
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -29,10 +30,18 @@ from certificate_fixture import client_csr, server_credential, test_authority
 from postgres_fixture import PostgresFixture, docker
 from tower_control.control import RoomControl
 from tower_control.worker import RoomBroker
+from tower_intent.worker import RoomIntent
+from tower_intent.rules import classify
+from tower_minutes.storage import Minutes, digest
+from tower_minutes.worker import RoomMinutes
+from tower_stt.incremental import Word
+from tower_stt.model import LocalWhisper
+from tower_stt.worker import RoomSTT
 from tower_persistence.store import Store
 from tower_ingress.credentials import fingerprint_pem, pem
 from tower_ingress.httpd import BrokerControl, IngressServer
 from tower_ingress.service import Ingress
+import ta09_metrics
 
 BROKER = Path(__file__).resolve().parents[2] / "broker"
 sys.path.insert(0, str(BROKER))
@@ -124,6 +133,728 @@ class IngressTransportTests(PostgresFixture):
         cert = x509.load_pem_x509_certificate(body["client_certificate_pem"].encode("ascii"))
         self.assertEqual(cert.public_key(), key.public_key())
         return self.write_credential(name, cert, key)
+
+    def stt_room(self, stack, *, intents=False, defer_stt=False, minutes=False):
+        key = ec.generate_private_key(ec.SECP256R1())
+        given, family = ("Carlos", "Oliveira") if intents else ("Maria Eduarda", "Costa")
+        profile = {"given_name": given, "family_name": family,
+                   "csr_pem": client_csr(key), "capture_notice_acknowledged": True}
+        code = self.service.new_pairing_code()
+        status, paired = self.request("/v2/coordinator/pairing/redeem", {**profile, "pairing_code": code})
+        self.assertEqual(status, 201, paired.get("code"))
+        status, room = self.request("/v2/rooms", profile, self.install_issued("stt-pair", paired, key),
+                                    request_id=uuid4().hex)
+        self.assertEqual(status, 201, room.get("code"))
+
+        def connect(files):
+            return stack.enter_context(open_connection("127.0.0.1", self.broker_port, room["vhost"], self.ca, files))
+
+        roles = {}
+        service_roles = ["validator", "orchestrator", "stt"]
+        if intents:
+            service_roles.append("intent")
+        if minutes:
+            service_roles.append("minutes")
+        for role in service_roles:
+            private = ec.generate_private_key(ec.SECP256R1())
+            cert = self.authority.issue(f"tower-svc-{role}", private.public_key(), datetime.now(timezone.utc))
+            files = self.write_credential(f"stt-{role}", cert, private)
+            roles[role] = files if role == "stt" and defer_stt else connect(files)
+        coord = connect(self.install_issued("stt-speaker", room, key))
+        return room, roles, coord
+
+    def minutes_environment(self, stack):
+        room, roles, coord = self.stt_room(stack, minutes=True)
+        member, participant = self.acoustic_member(stack, room, "Ana", "Costa")
+        store = Store(self.dsn)
+        stack.enter_context(store.session())
+        folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="tower-ta12-")))
+        return room, roles, coord, member, participant, store, folder
+
+    @staticmethod
+    def minutes_model(items):
+        choices = {"summary": [], "topics": [], "decisions": [], "action_items": []}
+        for item in items:
+            entry = {"evidence": item["evidence"], "quote": item["text"]}
+            choices["summary"].append(entry)
+            if "Decidimos" in item["text"]:
+                choices["decisions"].append(entry)
+            if "sexta-feira" in item["text"]:
+                choices["action_items"].append({**entry, "owner": "Ana Costa", "due": "sexta-feira"})
+        return choices
+
+    @staticmethod
+    def minutes_pump(adapter, stt, minutes, steps=8):
+        for _ in range(steps):
+            adapter.next_tick = 0
+            adapter.step()
+            stt.step()
+            minutes.step()
+
+    def test_minutes_wait_for_all_drains_and_retry_the_same_snapshot(self):
+        from pypdf import PdfReader
+
+        with ExitStack() as stack:
+            room, roles, coord, member, participant, store, folder = self.minutes_environment(stack)
+            room_id = room["room_id"]
+            control = RoomControl(store)
+            adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
+            render_dir = folder / "artefatos"
+            repository = Minutes(store, render_dir)
+
+            def broken(*args):
+                raise OSError("caminho interno do renderizador")
+
+            worker = RoomMinutes(room_id, repository, roles["minutes"], self.minutes_model, renderer=broken)
+            decoder = lambda pcm: (Word(0, 4000, "Decidimos publicar o manual." if pcm[0] == 1
+                                       else "Ana Costa revisará o manual até sexta-feira."),)
+            stt = RoomSTT(store, room_id, roles["stt"], decoder)
+            send = publisher(coord.channel())
+            self.stt_action(control, member, "device.heartbeat", session_id="transcript-listener", available=True)
+            turn, session = self.stt_start(control, room)
+            self.stt_frame(send, room, turn, session, 0, b"\1\0" * 8000)
+            adapter.step()
+            self.stt_stop(control, room, 0, 0, "PAUSE")
+            turn, session = self.stt_start(control, room, "RESUME")
+            self.stt_frame(send, room, turn, session, 0, b"\2\0" * 8000)
+            adapter.step()
+            self.stt_action(control, room, "room.command", action="END",
+                            expected_room_version=control.snapshot(room_id)["room_version"])
+            control.tick(room_id)
+            with store.connection() as conn:
+                self.assertEqual(conn.execute("SELECT stage,snapshot_id FROM room_finalizations WHERE room_id=%s",
+                                              (room_id,)).fetchone(), ("DRAINING", None))
+            revocation = control.snapshot(room_id)["turn"]
+            self.stt_action(control, room, "device.ack", ack="ACK_REVOKED", turn_id=turn["turn_id"],
+                            token_version=turn["token_version"], correlation_id=revocation["revoke_message_id"],
+                            last_attempted_chunk_seq=0, last_produced_chunk_seq=1)
+            self.stt_frame(send, room, turn, session, 1, b"\2\0" * 1000)
+            adapter.step()
+            stt.step()
+            control.tick(room_id)
+            self.assertFalse(worker.step())
+            self.assertFalse(any(row["room_id"] == room_id for row in repository.available()))
+            self.minutes_pump(adapter, stt, worker)
+            self.assertEqual(control.snapshot(room_id)["state"], "FINALIZATION_FAILED")
+            with store.connection() as conn:
+                original, previous_job, failure = conn.execute(
+                    "SELECT snapshot_id,job_id,error_code FROM room_finalizations WHERE room_id=%s", (room_id,),
+                ).fetchone()
+                self.assertEqual(failure, "PDF_ERROR")
+                self.assertEqual(conn.execute("SELECT count(*) FROM snapshot_segments WHERE snapshot_id=%s",
+                                              (original,)).fetchone()[0], 2)
+                self.assertEqual(conn.execute("SELECT phase FROM speaking_turns WHERE room_id=%s ORDER BY token_version",
+                                              (room_id,)).fetchall(), [("CLOSED",), ("CLOSED",)])
+            self.assertFalse(any(row["room_id"] == room_id for row in repository.available()))
+            for target, expected in ((member, "REJECTED"), (room, "ACCEPTED")):
+                self.assertEqual(control.receive(room_id, target["device_id"], "room.command", {
+                    "schema_version": 2, "room_id": room_id, "message_id": uuid4().hex,
+                    "action": "RETRY_MINUTES", "expected_room_version": control.snapshot(room_id)["room_version"],
+                }), expected)
+            refreshed = Minutes(Store(self.dsn), render_dir)
+            self.minutes_pump(adapter, stt, RoomMinutes(room_id, refreshed, roles["minutes"], self.minutes_model))
+            self.assertEqual(control.snapshot(room_id)["state"], "CLOSED")
+            with store.connection() as conn:
+                result = conn.execute("SELECT snapshot_id,job_id,stage FROM room_finalizations WHERE room_id=%s",
+                                      (room_id,)).fetchone()
+                self.assertEqual((result[0], result[2]), (original, "READY"))
+                self.assertNotEqual(result[1], previous_job)
+                self.assertEqual(conn.execute("SELECT count(*) FROM minutes_versions WHERE snapshot_id=%s",
+                                              (original,)).fetchone()[0], 1)
+            row = refreshed.available(original, 1)[0]
+            destination = folder / "ata-salva.pdf"
+            self.assertEqual(refreshed.save(original, 1, destination), row["sha256"])
+            self.assertEqual(digest(destination), row["sha256"])
+            pdf = PdfReader(destination)
+            extracted = " ".join(" ".join(page.extract_text().split()) for page in pdf.pages)
+            for expected in ("Registro completo", "Decidimos publicar o manual", "Ana Costa", "sexta-feira", "E0002"):
+                self.assertIn(expected, extracted)
+            self.assertEqual(list(pdf.attachments), [])
+            messages = self.poll_control(member, participant)
+            ready = next(item for item in messages if item.get("command") == "MINUTES_STATUS" and item["status"] == "READY")
+            self.assertEqual(set(ready), {"schema_version", "message_id", "room_id", "timestamp_utc", "room_version",
+                                          "device_id", "command", "status", "complete"})
+            room_identity = (self.directory / "stt-speaker.crt", self.directory / "stt-speaker.key")
+            status, denied = self.request(f"/v2/rooms/{room_id}/minutes", {}, room_identity)
+            self.assertEqual((status, denied["code"]), (404, "ROUTE_UNKNOWN"))
+            output = os.environ.get("TOWER_MINUTES_SAMPLE_DIR")
+            if output:
+                refreshed.save(original, 1, Path(output).resolve() / "ta12-ata-completa.pdf")
+            (render_dir / row["local_path"]).write_bytes(b"%PDF- alterado pela fixture")
+            rejected = folder / "pdf-recusado.pdf"
+            with self.assertRaisesRegex(ValueError, "diverge do hash"):
+                refreshed.save(original, 1, rejected)
+            self.assertFalse(rejected.exists())
+
+    def test_minutes_require_coordinator_approval_for_a_partial_pdf(self):
+        from pypdf import PdfReader
+
+        with ExitStack() as stack:
+            room, roles, coord, member, participant, store, folder = self.minutes_environment(stack)
+            room_id = room["room_id"]
+            now = datetime.now(timezone.utc)
+            control = RoomControl(store, lambda: now)
+            adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
+            repository = Minutes(store, folder / "artefatos")
+            minutes = RoomMinutes(room_id, repository, roles["minutes"], self.minutes_model)
+            stt = RoomSTT(store, room_id, roles["stt"], lambda pcm: (Word(0, 4000, "Decidimos publicar o manual."),))
+            send = publisher(coord.channel())
+            turn, session = self.stt_start(control, room)
+            for seq in (0, 2):
+                self.stt_frame(send, room, turn, session, seq, bytes(16000))
+                adapter.step()
+            self.stt_stop(control, room, 2, 2)
+            now += timedelta(seconds=13)
+            self.minutes_pump(adapter, stt, minutes, 3)
+            self.assertEqual(control.snapshot(room_id)["state"], "FINALIZING")
+            self.assertIn("DRAIN_WAIT", [item.get("reason") for item in self.poll_control(room, coord)])
+            now += timedelta(seconds=18)
+            self.minutes_pump(adapter, stt, minutes)
+            self.assertEqual(control.snapshot(room_id)["state"], "FINALIZATION_FAILED")
+            self.assertFalse(any(row["room_id"] == room_id for row in repository.available()))
+            for target, expected in ((member, "REJECTED"), (room, "ACCEPTED")):
+                self.assertEqual(control.receive(room_id, target["device_id"], "room.command", {
+                    "schema_version": 2, "room_id": room_id, "message_id": uuid4().hex,
+                    "action": "AUTHORIZE_PARTIAL_MINUTES", "expected_room_version": control.snapshot(room_id)["room_version"],
+                }), expected)
+            losses = [item for item in self.poll_control(room, coord) if item.get("status") == "LOSS"]
+            self.assertEqual(losses[0]["losses"], [{"turn": 1, "first_seq": 1, "last_seq": 1, "cause": "REVOKE_CUT"}])
+            self.assertFalse(any("losses" in item for item in self.poll_control(member, participant)))
+            self.minutes_pump(adapter, stt, minutes)
+            self.assertEqual(control.snapshot(room_id)["state"], "CLOSED")
+            record = next(row for row in repository.available() if row["room_id"] == room_id)
+            self.assertFalse(record["complete"])
+            self.assertEqual(record["metadata"]["partial_authorization"]["device_id"], room["device_id"])
+            destination = folder / "ata-parcial.pdf"
+            repository.save(record["snapshot_id"], 1, destination)
+            text = " ".join(page.extract_text() for page in PdfReader(destination).pages)
+            self.assertIn("registro incompleto", text)
+            self.assertIn("frames 1 a 1 ausentes", text)
+            output = os.environ.get("TOWER_MINUTES_SAMPLE_DIR")
+            if output:
+                repository.save(record["snapshot_id"], 1, Path(output).resolve() / "ta12-ata-parcial.pdf")
+
+    def acoustic_member(self, stack, room, given, family):
+        key = ec.generate_private_key(ec.SECP256R1())
+        profile = {"given_name": given, "family_name": family,
+                   "csr_pem": client_csr(key), "capture_notice_acknowledged": True,
+                   "join_key": room["join_key"]}
+        status, response = self.request(f"/v2/rooms/{room['room_id']}/join", profile, request_id=uuid4().hex)
+        self.assertEqual(status, 201, response.get("code"))
+        files = self.install_issued("acoustic-" + response["device_id"], response, key)
+        return response, stack.enter_context(open_connection("127.0.0.1", self.broker_port, room["vhost"], self.ca, files))
+
+    @staticmethod
+    def poll_control(room, connection):
+        channel = connection.channel()
+        try:
+            values = []
+            while True:
+                method, _, body = channel.basic_get(f"q.device.ctrl.{room['device_id']}", auto_ack=True)
+                if method is None:
+                    return values
+                values.append(json.loads(body))
+        finally:
+            channel.close()
+
+    def test_voice_checks_stable_evidence_and_keeps_prompts_private(self):
+        with ExitStack() as stack:
+            room, roles, coord = self.stt_room(stack, intents=True)
+            first, first_connection = self.acoustic_member(stack, room, "Maria Eduarda", "Costa")
+            second, second_connection = self.acoustic_member(stack, room, "Maria Fernanda", "Lima")
+            room_id = room["room_id"]
+            store = Store(self.dsn)
+            now = datetime.now(timezone.utc)
+            control = RoomControl(store, lambda: now)
+            adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
+            classifier = RoomIntent(room_id, roles["intent"])
+            for member in (first, second):
+                self.stt_action(control, member, "device.heartbeat", session_id=member["device_id"], available=True)
+            self.stt_start(control, room)
+
+            def speak(text, *, complete=True):
+                token = control.snapshot(room_id)["turn"]["turn_id"]
+
+                def persist(tx):
+                    db = tx.conn
+                    row = db.execute("SELECT COALESCE(max(end_offset),0) FROM transcript_segments WHERE turn_id=%s",
+                                     (token,)).fetchone()
+                    start = row[0]
+                    end = start + 16000
+                    tx.save_final_segment(token, uuid4().hex, start, end, text, 1)
+                    if complete:
+                        db.execute(
+                            """INSERT INTO stt_progress (turn_id,cursor_sample,revision,voice_boundary,voice_boundary_at)
+                               VALUES (%s,%s,1,%s,clock_timestamp()) ON CONFLICT (turn_id) DO UPDATE SET
+                               voice_boundary=EXCLUDED.voice_boundary,voice_boundary_at=EXCLUDED.voice_boundary_at""",
+                            (token, end, end),
+                        )
+
+                store.apply_once(room_id, "fixture", uuid4().hex, persist)
+                adapter.next_tick = 0
+                adapter.step()
+                classified = classifier.step()
+                adapter.step()
+                return classified
+
+            def reply(member, prompt, action="CONFIRM_VOICE", **data):
+                return control.receive(room_id, member["device_id"], "room.command", {
+                    "schema_version": 2, "message_id": uuid4().hex, "room_id": room_id, "action": action,
+                    "expected_room_version": prompt["room_version"], "clarification_id": prompt["clarification_id"],
+                    "expected_turn_id": prompt["turn_id"], "expected_token_version": prompt["token_version"], **data,
+                })
+
+            self.assertFalse(speak("Estou encerrando."))
+            self.assertTrue(speak("Tower, encerre a reunião."))
+            end = next(item for item in self.poll_control(room, coord) if item["command"] == "VOICE_PROMPT")
+            self.assertEqual((end["reason"], control.snapshot(room_id)["state"]), ("END", "ACTIVE"))
+            self.assertEqual(reply(room, end, "CANCEL_VOICE"), "ACCEPTED")
+            self.assertEqual(reply(room, end), "STALE_STATE")
+            self.assertTrue(speak("Tower, passe a palavra para Maria Costa."))
+            notes = self.poll_control(room, coord)
+            self.assertIn("GIVEN_NAME_REQUIRED", [item.get("reason") for item in notes])
+            self.assertFalse(speak("Tower, passe a palavra para Maria Eduarda Costa.", complete=False))
+            self.assertEqual(control.snapshot(room_id)["turn"]["phase"], "CURRENT")
+            self.assertTrue(speak(""))
+            before = time.perf_counter()
+            revoking = control.snapshot(room_id)["turn"]
+            self.assertEqual(revoking["phase"], "REVOKING")
+            self.stt_action(control, room, "device.ack", ack="ACK_REVOKED", turn_id=revoking["turn_id"],
+                            token_version=revoking["token_version"], correlation_id=revoking["revoke_message_id"])
+            offered = control.snapshot(room_id)["turn"]
+            self.assertEqual(offered["device_id"], first["device_id"])
+            self.stt_action(control, first, "device.ack", ack="ACK_ACTIVE", turn_id=offered["turn_id"],
+                            token_version=offered["token_version"], correlation_id=offered["grant_message_id"])
+            self.assertLess(time.perf_counter() - before, 2)
+            self.assertTrue(speak("Tower, encerre a reunião."))
+            self.assertFalse(any(item["command"] == "VOICE_PROMPT" for item in self.poll_control(first, first_connection)))
+            self.assertTrue(speak("Tower, encerrar minha fala."))
+            leave = next(item for item in self.poll_control(first, first_connection) if item["command"] == "VOICE_PROMPT")
+            self.assertEqual(leave["reason"], "RELEASE_TURN")
+            self.assertEqual(reply(first, leave, "CANCEL_VOICE"), "ACCEPTED")
+            self.assertTrue(speak("Tower, passe a palavra para Maria."))
+            names = next(item for item in self.poll_control(first, first_connection) if item["command"] == "VOICE_PROMPT")
+            self.assertEqual(names["reason"], "AMBIGUOUS")
+            self.assertEqual({x["device_id"] for x in names["candidates"]}, {first["device_id"], second["device_id"]})
+            for member, connection in ((room, coord), (second, second_connection)):
+                self.assertFalse(any(item["command"] == "VOICE_PROMPT" for item in self.poll_control(member, connection)))
+            self.assertEqual(reply(room, names, target_device_id=second["device_id"]), "STALE_STATE")
+            self.assertEqual(reply(first, names, target_device_id=second["device_id"]), "ACCEPTED")
+            self.assertEqual(reply(first, names, target_device_id=second["device_id"]), "STALE_STATE")
+
+    def test_sensing_warns_the_coordinator_and_keeps_telemetry_out_of_storage(self):
+        with ExitStack() as stack:
+            room, roles, coord = self.stt_room(stack)
+            first, first_connection = self.acoustic_member(stack, room, "Ana", "Costa")
+            second, second_connection = self.acoustic_member(stack, room, "Bruno", "Lima")
+            room_id = room["room_id"]
+            now = datetime.now(timezone.utc)
+            control = RoomControl(Store(self.dsn), lambda: now)
+            adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
+            send = publisher(coord.channel())
+            turn, session = self.stt_start(control, room)
+            version = control.snapshot(room_id)["room_version"]
+            senders = [(member, publisher(conn.channel())) for member, conn in (
+                (first, first_connection), (second, second_connection),
+            )]
+            for member, _ in senders:
+                self.stt_action(control, member, "device.heartbeat", session_id=member["device_id"],
+                                available=True, passive_capable=True)
+
+            def report():
+                adapter.next_tick = 0
+                adapter.step()
+                return [item for item in self.poll_control(room, coord) if item["command"] == "CAPTURE_QUALITY"]
+
+            for seq in range(4):
+                self.stt_frame(send, room, turn, session, seq, bytes(16000))
+                adapter.step()
+            self.assertIn("UNKNOWN", [item["condition"] for item in report()])
+            for idx, (member, publish) in enumerate(senders):
+                device = member["device_id"]
+                identifier = uuid4().hex
+                data = {"schema_version": 2, "room_id": room_id, "device_id": device, "message_id": identifier,
+                        "session_id": device, "sensor_mode": "PASSIVE_SENSING", "rms_dbfs": -26.5,
+                        "voice_activity_detected": True, "room_version": version, "sample_seq": 1,
+                        "timestamp_utc": now.isoformat(), "used_in_minutes": False}
+                if idx == 0:
+                    publish("tower.ingress." + device, "sensing.ambient", json.dumps({**data, "pcm": "bad"}).encode(),
+                            identifier, critical=False)
+                    report()
+                    self.assertFalse(control.monitors[room_id].nodes)
+                publish("tower.ingress." + device, "sensing.ambient", json.dumps(data).encode(), identifier, critical=False)
+                conditions = [item["condition"] for item in report()]
+                self.assertEqual(conditions[-1], "UNKNOWN" if idx == 0 else "POSSIBLE_CAPTURE_FAILURE")
+            for member, conn in ((first, first_connection), (second, second_connection)):
+                self.assertFalse(any(item["command"] == "CAPTURE_QUALITY" for item in self.poll_control(member, conn)))
+            with control._connect() as db:
+                self.assertEqual(db.execute("""SELECT count(*) FROM audio_frames JOIN speaking_turns USING (turn_id)
+                                             WHERE room_id=%s""", (room_id,)).fetchone()[0], 4)
+                self.assertEqual(db.execute("""SELECT count(*) FROM outbox WHERE routing_key='sensing.ambient'
+                                             OR payload->>'command'='CAPTURE_QUALITY'""").fetchone()[0], 0)
+            self.assertEqual(set(control.snapshot(room_id)), {"state", "turn", "room_version", "members"})
+            now += timedelta(seconds=5)
+            self.assertIn("UNKNOWN", [item["condition"] for item in report()])
+            now += timedelta(seconds=1)
+            self.assertEqual(report(), [])
+
+    @unittest.skipUnless(all(os.environ.get(name) for name in ("TOWER_STT_MODEL_PATH", "TOWER_VOICE_CORPUS",
+                                                             "TOWER_VOICE_REPORT")),
+                         "TA10 Q5 requer o Whisper e o corpus sintético pt-BR")
+    def test_voice_whisper_handoff_and_corpus(self):
+        folder = Path(os.environ["TOWER_VOICE_CORPUS"])
+        cases = json.loads(Path(__file__).with_name("ta10-corpus.json").read_text(encoding="utf-8"))
+        model = LocalWhisper(os.environ["TOWER_STT_MODEL_PATH"], os.environ.get("TOWER_STT_DEVICE", "cuda"))
+        model.warmup()
+        outcomes = []
+        positive_pcm = None
+        for case in cases:
+            wav = folder / f"{case['id']}.wav"
+            pcm, _ = ta09_metrics.load_audio(wav)
+            text = "".join(word.text for word in model(pcm)).strip()
+            action, name = classify(text)
+            outcomes.append({"case": case["id"], "heard": text, "intent": action, "expected": case["intent"],
+                             "target": name, "expected_target": case.get("name", ""), "wav_sha256": ta09_metrics.file_hash(wav)})
+            if case["id"] == "passar":
+                positive_pcm = pcm
+        self.assertIsNotNone(positive_pcm)
+        with ExitStack() as stack:
+            room, roles, coord = self.stt_room(stack, intents=True)
+            member, _ = self.acoustic_member(stack, room, "Maria Eduarda", "Costa")
+            room_id = room["room_id"]
+            store = Store(self.dsn)
+            control = RoomControl(store)
+            adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
+            classifier = RoomIntent(room_id, roles["intent"])
+            stack.enter_context(store.session())
+            stt = RoomSTT(store, room_id, roles["stt"], model)
+            self.stt_action(control, member, "device.heartbeat", session_id=member["device_id"], available=True)
+            turn, session = self.stt_start(control, room)
+            send = publisher(coord.channel())
+            speech = positive_pcm + bytes(4 * 32000)
+            speech += bytes((-len(speech)) % 16000)
+            start = time.monotonic()
+            validated = None
+            for seq, offset in enumerate(range(0, len(speech), 16000)):
+                until = start + (seq + 1) * .5
+                while time.monotonic() < until:
+                    time.sleep(.01)
+                if seq % 4 == 0:
+                    self.stt_action(control, room, "device.heartbeat", session_id=session, available=True,
+                                    turn_id=turn["turn_id"], token_version=turn["token_version"])
+                    self.stt_action(control, member, "device.heartbeat", session_id=member["device_id"], available=True)
+                self.stt_frame(send, room, turn, session, seq, speech[offset:offset + 16000])
+                adapter.step()
+                stt.step()
+                adapter.next_tick = 0
+                adapter.step()
+                classifier.step()
+                adapter.step()
+                current = control.snapshot(room_id)["turn"]
+                if current and current["phase"] == "REVOKING":
+                    validated = time.monotonic()
+                    break
+            with control._connect() as db:
+                heard = db.execute(
+                    "SELECT text_final FROM transcript_segments WHERE turn_id=%s ORDER BY start_offset",
+                    (turn["turn_id"],),
+                ).fetchall()
+            timings = {"heard_streaming": " ".join(line[0] for line in heard)}
+            if validated is not None:
+                self.stt_action(control, room, "device.ack", ack="ACK_REVOKED", turn_id=current["turn_id"],
+                                token_version=current["token_version"], correlation_id=current["revoke_message_id"])
+                offered = control.snapshot(room_id)["turn"]
+                self.assertEqual(offered["device_id"], member["device_id"])
+                self.stt_action(control, member, "device.ack", ack="ACK_ACTIVE", turn_id=offered["turn_id"],
+                                token_version=offered["token_version"], correlation_id=offered["grant_message_id"])
+                ready = time.monotonic()
+                timings["audio_onset_to_mock_ack_ms"] = round((ready - start) * 1000, 2)
+                timings["validated_to_mock_ack_ms"] = round((ready - validated) * 1000, 2)
+        false_actions = sum(row["expected"] == "NONE" and row["intent"] != "NONE" for row in outcomes)
+        false_targets = sum(row["intent"] == "HANDOFF" and row["target"] != row["expected_target"] for row in outcomes)
+        report = {"cases": outcomes, "false_actions": false_actions, "false_targets": false_targets, "handoff": timings}
+        Path(os.environ["TOWER_VOICE_REPORT"]).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.assertEqual((false_actions, false_targets), (0, 0), outcomes)
+        self.assertIsNotNone(validated, timings)
+
+    def stt_action(self, control, room, route, **fields):
+        payload = {"message_id": uuid4().hex, "schema_version": 2, "room_id": room["room_id"], **fields}
+        result = control.receive(room["room_id"], room["device_id"], route, payload)
+        self.assertEqual(result, "ACCEPTED", payload)
+
+    def stt_start(self, control, room, action="START"):
+        session = "stt-fixture-" + uuid4().hex
+        self.stt_action(control, room, "device.heartbeat", session_id=session, available=True)
+        self.stt_action(control, room, "room.command", action=action,
+                        expected_room_version=control.snapshot(room["room_id"])["room_version"])
+        turn = control.snapshot(room["room_id"])["turn"]
+        self.stt_action(control, room, "device.ack", ack="ACK_ACTIVE", turn_id=turn["turn_id"],
+                        token_version=turn["token_version"], correlation_id=turn["grant_message_id"])
+        return turn, session
+
+    def stt_stop(self, control, room, attempted, produced, action="END"):
+        self.stt_action(control, room, "room.command", action=action,
+                        expected_room_version=control.snapshot(room["room_id"])["room_version"])
+        turn = control.snapshot(room["room_id"])["turn"]
+        self.stt_action(control, room, "device.ack", ack="ACK_REVOKED", turn_id=turn["turn_id"],
+                        token_version=turn["token_version"], correlation_id=turn["revoke_message_id"],
+                        last_attempted_chunk_seq=attempted, last_produced_chunk_seq=produced)
+
+    @staticmethod
+    def stt_frame(send, room, turn, session, index, pcm):
+        message_id = uuid4().hex
+        headers = {"schema_version": 2, "message_id": message_id, "room_id": room["room_id"],
+                   "device_id": room["device_id"], "turn_id": turn["turn_id"], "token_version": turn["token_version"],
+                   "session_id": session, "chunk_seq": index, "sample_offset": index * 8000,
+                   "sample_rate": 16000, "channels": 1, "format": "pcm_s16le", "final": len(pcm) < 16000,
+                   "duration_ms": (len(pcm) + 31) // 32, "timestamp_utc": datetime.now(timezone.utc).isoformat()}
+        send(f"tower.ingress.{room['device_id']}", "audio.frame", pcm, message_id,
+             headers=headers, content_type="application/octet-stream")
+
+    def test_stt_revisions_restart_and_history_use_real_tower_queues(self):
+        with ExitStack() as stack:
+            room, roles, coord = self.stt_room(stack)
+            room_id = room["room_id"]
+            store = Store(self.dsn)
+            control = RoomControl(store)
+            adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
+            send = publisher(coord.channel())
+            reader = coord.channel()
+            turn, session = self.stt_start(control, room)
+            pending = iter(("rascunho", "revisão"))
+            worker = RoomSTT(store, room_id, roles["stt"], lambda pcm: (Word(3200, 25000, next(pending)),))
+
+            def receive(queue):
+                values = []
+                while True:
+                    method, _, body = reader.basic_get(queue, auto_ack=True)
+                    if method is None:
+                        return values
+                    values.append(json.loads(body))
+
+            for seq in (2, 0, 1, 3, 4, 5):
+                self.stt_frame(send, room, turn, session, seq, b"\1\0" * 8000)
+                adapter.step()
+                worker.step()
+                adapter.step()
+            items = receive(f"q.device.live.{room['device_id']}")
+            self.assertEqual([(item["segment_id"], item["revision"], item["text"]) for item in items],
+                             [("seg-0", 1, "rascunho"), ("seg-0", 2, "revisão")])
+            self.stt_stop(control, room, 5, 6)
+            self.stt_frame(send, room, turn, session, 6, b"\1\0" * 1500)
+            adapter.step()
+            restarted = RoomSTT(Store(self.dsn), room_id, roles["stt"],
+                                lambda pcm: (Word(3200, 49000, "texto final"),))
+            for _ in range(3):
+                restarted.step()
+                adapter.step()
+            items = receive(f"q.device.live.{room['device_id']}")
+            self.assertEqual([item.get("text") for item in items], ["texto final", None])
+            self.assertEqual(items[0]["revision"], 3)
+            self.assertTrue(items[1]["finals_persisted"])
+            self.assertEqual(items[1]["last_durably_admitted_contiguous_seq"], 6)
+
+            self.stt_action(RoomControl(Store(self.dsn)), room, "room.command", action="GET_TRANSCRIPT")
+            adapter.step()
+            history = [item for item in receive(f"q.device.ctrl.{room['device_id']}")
+                       if item.get("command") == "TRANSCRIPT_HISTORY"]
+            self.assertEqual([item["text"] for item in history[0]["segments"]], ["texto final"])
+            self.assertEqual(history[0]["segments"][0]["speaker"], "Maria Eduarda Costa")
+
+    def test_stt_drain_separates_audio_on_each_side_of_an_explicit_gap(self):
+        with ExitStack() as stack:
+            room, roles, coord = self.stt_room(stack)
+            room_id = room["room_id"]
+            now = datetime.now(timezone.utc)
+            store = Store(self.dsn)
+            control = RoomControl(store, lambda: now)
+            adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
+            send = publisher(coord.channel())
+            reader = coord.channel()
+            turn, session = self.stt_start(control, room)
+            inputs = []
+
+            def decode(pcm):
+                inputs.append(pcm)
+                return (Word(0, 4000, "antes" if len(inputs) == 1 else "depois"),)
+
+            worker = RoomSTT(store, room_id, roles["stt"], decode)
+            for seq, body in [(0, b"\1\0" * 8000), (2, b"\2\0" * 8000)]:
+                self.stt_frame(send, room, turn, session, seq, body)
+                adapter.step()
+            self.stt_stop(control, room, 2, 2)
+            worker.step()
+            self.assertEqual(inputs, [], "Uma lacuna recuperável mantém o corte aberto")
+            now += timedelta(seconds=31)
+            control.tick(room_id)
+            for _ in range(5):
+                worker.step()
+                adapter.step()
+            live = []
+            while True:
+                method, _, data = reader.basic_get(f"q.device.live.{room['device_id']}", auto_ack=True)
+                if method is None:
+                    break
+                live.append(json.loads(data))
+            self.assertEqual(inputs, [b"\1\0" * 8000, b"\2\0" * 8000])
+            self.assertEqual([(item["start_ms"], item["text"]) for item in live if item.get("status") == "FINAL"],
+                             [(0, "antes"), (1000, "depois")])
+            self.assertEqual(live[-1]["gaps"], [{"first_seq": 1, "last_seq": 1}])
+            self.assertEqual(live[-1]["last_durably_admitted_contiguous_seq"], 0)
+
+    @unittest.skipUnless(all(os.environ.get(name) for name in (
+        "TOWER_ANDROID_TEST_SERIAL", "TOWER_STT_MODEL_PATH", "TOWER_STT_WAV", "TOWER_STT_REPORT",
+    )), "TA09 Q5 requer checkpoint, WAV pt-BR, relatório e um Android")
+    def test_stt_portuguese_corpus_measures_actual_apk_drawing(self):
+        checkpoint = Path(os.environ["TOWER_STT_MODEL_PATH"])
+        wav = Path(os.environ["TOWER_STT_WAV"])
+        pcm, onset = ta09_metrics.load_audio(wav)
+        device = os.environ.get("TOWER_STT_DEVICE", "cuda")
+        began = time.perf_counter()
+        decode = LocalWhisper(checkpoint, device)
+        loaded = time.perf_counter()
+        decode.warmup()
+        warmed = time.perf_counter()
+        baseline_words = ta09_metrics.normalized("".join(word.text for word in decode(pcm)))
+        ref = ta09_metrics.normalized(ta09_metrics.REFERENCE)
+        runtime = {"model_revision": checkpoint.name, "model_sha256": ta09_metrics.file_hash(checkpoint / "model.bin"),
+                   "device": device, "precision": "float16" if device == "cuda" else "int8",
+                   "whisper": importlib.metadata.version("faster-whisper"),
+                   "ctranslate2": importlib.metadata.version("ctranslate2"),
+                   "load_ms": round((loaded - began) * 1000, 1), "warmup_ms": round((warmed - loaded) * 1000, 1),
+                   "full_clip_wer": ta09_metrics.error_rate(ref, baseline_words),
+                   "full_clip_cer": ta09_metrics.error_rate("".join(ref), "".join(baseline_words))}
+        repetitions = 3
+        serial = os.environ["TOWER_ANDROID_TEST_SERIAL"]
+
+        def adb(device, *args):
+            result = subprocess.run([os.environ.get("TOWER_ADB", "adb"), "-s", device, *args],
+                                    check=True, capture_output=True, text=True, timeout=135)
+            return result.stdout
+
+        for port in (self.https_port, self.broker_port):
+            tcp = f"tcp:{port}"
+            adb(serial, "reverse", tcp, tcp)
+            self.addCleanup(adb, serial, "reverse", "--remove", tcp)
+        clock = ta09_metrics.adb_clock(adb, serial)
+        starts = {}
+        send_lateness = []
+        with ThreadPoolExecutor(max_workers=2) as pool, ExitStack() as stack:
+            room, roles, coord = self.stt_room(stack, defer_stt=True)
+            room_id = room["room_id"]
+            store = Store(self.dsn)
+            control = RoomControl(store)
+            adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
+            stack.enter_context(store.session())
+            stop_inference = Event()
+            stack.callback(stop_inference.set)
+
+            def infer():
+                with (open_connection("127.0.0.1", self.broker_port, room["vhost"], self.ca, roles["stt"]) as connection,
+                      store.session()):
+                    worker = RoomSTT(store, room_id, connection, decode)
+                    while not stop_inference.is_set():
+                        if not worker.step():
+                            stop_inference.wait(.025)
+
+            inference = pool.submit(infer)
+            send = publisher(coord.channel())
+            ca = base64.b64encode(self.ca.read_bytes()).decode("ascii")
+            joined = Queue()
+            join = self.service.join
+
+            def observe_join(*args, **kwargs):
+                response = join(*args, **kwargs)
+                joined.put(response)
+                return response
+
+            stack.enter_context(patch.object(self.service, "join", side_effect=observe_join))
+            result = pool.submit(adb, serial, "shell", "am", "instrument", "-w",
+                                 "-e", "class", "br.ufg.towerai.TranscriptionRenderTest",
+                                 "-e", "towerOrigin", f"https://127.0.0.1:{self.https_port}",
+                                 "-e", "towerCa", ca, "-e", "towerRoomId", room_id,
+                                 "-e", "towerJoinKey", room["join_key"], "-e", "towerTurns", str(repetitions),
+                                 "br.ufg.towerai.finalapp.test/androidx.test.runner.AndroidJUnitRunner")
+
+            def pump():
+                if inference.done():
+                    inference.result()
+                adapter.step()
+
+            def wait_for(predicate):
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    pump()
+                    if predicate():
+                        return
+                    if result.done():
+                        self.fail(result.result())
+                    time.sleep(.02)
+                self.fail("O Android ou o worker não atingiu o estado esperado")
+
+            def present():
+                with control._connect() as db:
+                    return db.execute("SELECT 1 FROM room_presence WHERE room_id=%s AND device_id<>%s",
+                                      (room_id, room["device_id"])).fetchone()
+
+            # As in the two-APK test, wait for ingress to provision the participant queues before polling them.
+            joined.get(timeout=25)
+            wait_for(present)
+            with self.assertLogs("tower_stt.worker", level="INFO") as metrics:
+                for attempt in range(repetitions):
+                    turn, session = self.stt_start(control, room, "START" if attempt == 0 else "RESUME")
+                    starts[turn["token_version"]] = time.time_ns() / 1e6
+                    anchor = time.monotonic()
+                    frames = [pcm[offset:offset + 16000] for offset in range(0, len(pcm), 16000)]
+                    regular = len(pcm) // 16000
+                    for index, frame in enumerate(frames[:regular]):
+                        target = anchor + (index + 1) * .5
+                        while time.monotonic() < target:
+                            pump()
+                            time.sleep(.01)
+                        if index % 4 == 0:
+                            self.stt_action(control, room, "device.heartbeat", session_id=session, available=True,
+                                            turn_id=turn["turn_id"], token_version=turn["token_version"],
+                                            last_produced_chunk_seq=index - 1)
+                        send_lateness.append((time.monotonic() - target) * 1000)
+                        self.stt_frame(send, room, turn, session, index, frame)
+                        pump()
+                    if regular < len(frames):
+                        while time.monotonic() < anchor + len(pcm) / 32000:
+                            pump()
+                            time.sleep(.01)
+                    self.stt_stop(control, room, regular - 1, len(frames) - 1, "PAUSE")
+                    if regular < len(frames):
+                        self.stt_frame(send, room, turn, session, regular, frames[-1])
+
+                    def drained():
+                        with control._connect() as db:
+                            return db.execute("SELECT 1 FROM stt_progress WHERE turn_id=%s AND drained_at IS NOT NULL",
+                                              (turn["turn_id"],)).fetchone()
+
+                    wait_for(drained)
+            self.stt_action(control, room, "room.command", action="END",
+                            expected_room_version=control.snapshot(room_id)["room_version"])
+            deadline = time.monotonic() + 20
+            while not result.done() and time.monotonic() < deadline:
+                pump()
+                time.sleep(.03)
+            output = result.result(timeout=2)
+            self.assertIn("OK (1 test)", output)
+            with control._connect() as db:
+                finals = db.execute(
+                    """SELECT token_version, string_agg(text_final, ' ' ORDER BY start_offset)
+                       FROM transcript_segments JOIN speaking_turns USING (turn_id)
+                       WHERE room_id=%s GROUP BY token_version ORDER BY token_version""", (room_id,),
+                ).fetchall()
+        waveform = {"name": wav.name, "sha256": ta09_metrics.file_hash(wav), "onset_trim_ms": onset,
+                    "pcm_duration_ms": len(pcm) / 32, "reference": ta09_metrics.REFERENCE, "repetitions": repetitions}
+        report = ta09_metrics.summarize(output, starts, clock, finals, runtime, waveform, metrics.output)
+        report["fixture_send_lateness_ms"] = ta09_metrics.distribution(send_lateness)
+        Path(os.environ["TOWER_STT_REPORT"]).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.assertEqual(len(report["first_by_turn_ms"]), repetitions)
+        self.assertEqual(len(report["final_errors"]), repetitions)
+        self.assertGreater(report["continuous_display_ms"]["n"], 0)
 
     def test_pair_create_join_publish_and_revoke_use_real_tls(self):
         coordinator = ec.generate_private_key(ec.SECP256R1())
@@ -272,6 +1003,7 @@ class IngressTransportTests(PostgresFixture):
     def run_meeting_adapter(self, room, coordinator, participant):
         control = RoomControl(Store(self.dsn))
         with ExitStack() as resources:
+            resources.enter_context(control.store.session())
             connections = []
             for role in ("validator", "orchestrator"):
                 key = ec.generate_private_key(ec.SECP256R1())
@@ -282,8 +1014,10 @@ class IngressTransportTests(PostgresFixture):
                 connections.append(conn)
             adapter = RoomBroker(control, room["room_id"], *connections)
             deadline = time.monotonic() + 50
+            passive_seen = False
             while not (coordinator.done() and participant.done()) and time.monotonic() < deadline:
                 adapter.step()
+                passive_seen |= bool(control.monitors.get(room["room_id"]) and control.monitors[room["room_id"]].nodes)
                 time.sleep(.025)
             try:
                 coordinator.result(timeout=5)
@@ -296,6 +1030,7 @@ class IngressTransportTests(PostgresFixture):
                            ORDER BY sequence""", (room["room_id"],),
                     ).fetchall()
                 raise AssertionError(f"Transições observadas antes da falha: {trace}") from failure
+            self.assertTrue(passive_seen, "O APK observador deve produzir RMS/VAD sem publicar PCM")
             self.assertEqual(control.snapshot(room["room_id"])["state"], "FINALIZING")
             with control._connect() as db:
                 rows = db.execute(

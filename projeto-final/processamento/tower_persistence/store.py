@@ -1,6 +1,8 @@
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
+from threading import local
 from typing import Callable
 
 import psycopg
@@ -99,6 +101,27 @@ class RoomTransaction:
 class Store:
     def __init__(self, dsn: str):
         self.dsn = dsn
+        self._session = local()
+
+    @contextmanager
+    def session(self):
+        """Keep one connection for a worker loop on this thread."""
+        with psycopg.connect(self.dsn) as conn:
+            self._session.connection = conn
+            try:
+                yield
+            finally:
+                del self._session.connection
+
+    @contextmanager
+    def connection(self):
+        conn = getattr(self._session, "connection", None)
+        if conn is None:
+            with psycopg.connect(self.dsn) as ephemeral:
+                yield ephemeral
+        else:
+            with conn.transaction():
+                yield conn
 
     @staticmethod
     def insert_participant(conn, room_id: str, participant_id: str, device_id: str, profile: Profile):
@@ -117,28 +140,28 @@ class Store:
         Store.insert_participant(conn, room_id, coordinator_id, device_id, profile)
 
     def create_room(self, room_id: str, coordinator_id: str, device_id: str, profile: Profile):
-        with psycopg.connect(self.dsn) as conn:
+        with self.connection() as conn:
             self.insert_room(conn, room_id, coordinator_id, device_id, profile)
 
     def add_participant(self, room_id: str, participant_id: str, device_id: str, profile: Profile):
-        with psycopg.connect(self.dsn) as conn:
+        with self.connection() as conn:
             self.insert_participant(conn, room_id, participant_id, device_id, profile)
 
     def read_profile(self, participant_id: str) -> str | None:
-        with psycopg.connect(self.dsn) as conn:
+        with self.connection() as conn:
             row = conn.execute("SELECT full_name FROM participants WHERE participant_id = %s",
                                (participant_id,)).fetchone()
         return row[0] if row else None
 
     def read_room(self, room_id: str):
-        with psycopg.connect(self.dsn) as conn:
+        with self.connection() as conn:
             return conn.execute(
                 "SELECT state, room_version, current_turn_id FROM rooms WHERE room_id = %s", (room_id,)
             ).fetchone()
 
     def apply_once(self, room_id: str, consumer: str, message_id: str, apply: Callable):
         """Serialize the effect and commit it with its inbox and outbox before returning."""
-        with psycopg.connect(self.dsn) as conn:
+        with self.connection() as conn:
             if conn.execute("SELECT 1 FROM rooms WHERE room_id = %s FOR UPDATE", (room_id,)).fetchone() is None:
                 raise ValueError("Sala desconhecida")
             inserted = conn.execute(
@@ -158,7 +181,7 @@ class Store:
                      room_id: str | None = None, exchange: str | None = None) -> bool:
         """The callback returns after broker confirm or raises. Retries keep the event ID."""
         error = None
-        with psycopg.connect(self.dsn) as conn:
+        with self.connection() as conn:
             row = conn.execute(
                 """SELECT event_id, room_id, exchange, routing_key, payload,
                           (SELECT f.pcm FROM audio_frames AS f

@@ -107,7 +107,7 @@ Uma evolução possível utiliza microfones MEMS/I2S conectados diretamente a ES
 | Worker STT | faster-whisper + CTranslate2 + Whisper large-v3-turbo | Buffer por turno, inferência incremental, parciais e finais. |
 | Worker de intenção | Regras + Qwen2.5-7B-Instruct como fallback | Classificar intenção candidata e extrair expressão nominal mencionada do texto estável; não escolhe identidade nem altera estado diretamente. |
 | Worker de ata | Qwen2.5-7B-Instruct, Ollama ou llama.cpp | Síntese baseada em snapshot de transcrições finais, JSON validado. |
-| Renderização PDF | Jinja2 + WeasyPrint; ReportLab como alternativa | Gerar PDF local a partir de JSON. A aplicação de processamento disponibiliza o salvamento exclusivamente no computador que gerou o arquivo. |
+| Renderização PDF | ReportLab | Gerar PDF local a partir de JSON. A aplicação de processamento disponibiliza o salvamento exclusivamente no computador que gerou o arquivo. |
 | Persistência | PostgreSQL + SQLAlchemy no computador de processamento, com repositório de arquivos local | Sessões, turnos, frames temporários, texto, outbox, metadados e atas. |
 | Infraestrutura | Docker Compose; GPU NVIDIA/CUDA | Implantação local e observabilidade. |
 
@@ -204,11 +204,11 @@ O controle “Encerrar minha fala” trata o turno individual. “Encerrar reuni
 
 ### 6.4 Comandos verbais
 
-Intenções: NONE, HANDOFF, RETURN\_TO\_COORDINATOR, END\_MEETING. Classificador opera sobre texto estável recente e devolve candidato estruturado com evidências e nome mencionado para HANDOFF. Orquestrador valida papel, turno, versão, resolve nome inequivocamente (6.4.1), verifica elegibilidade e deduplica intenção antes de agir. Não executar comandos a partir de hipótese parcial revisável.
+O classificador retorna NONE, HANDOFF, RETURN\_TO\_COORDINATOR, RELEASE\_TURN ou END. O STT sinaliza uma fronteira de fala quando tem texto estável e pelo menos 1 s de silêncio no áudio admitido após o último termo. As regras reconhecem a ativação no início da fala, com as variantes escritas `Tower` e `Tauer`. O worker usa finais recentes e envia o candidato com os segmentos de evidência. O orquestrador valida papel, turno, versões, elegibilidade e nome no cadastro antes de agir. O Qwen local pode complementar formulações de transferência explícita preservando o nome ouvido.
 
-Exemplos: "Tower, passe a palavra para Maria Costa", "Tower, devolva a palavra ao coordenador", "Tower, encerre a reunião". Nomes ambíguos, negações e citações não causam transferência automática. END\_MEETING requer coordenador titular e confirmação no APK no MVP; confirmação verbal dupla pode ser estudada posteriormente. Silêncio isolado não transfere token. O antigo score 0,85 não é adotado sem calibração: confiança autodeclarada por LLM não é probabilidade confiável.
+Exemplos: "Tower, passe a palavra para Maria Costa", "Tower, devolva a palavra ao coordenador", "Tower, encerre a reunião". Nomes ambíguos, negações e citações preservam o turno até uma ação válida. END requer coordenador titular e confirmação no APK. O pedido tem prazo de 8 s para classificação e a confirmação ou seleção tem validade de 20 s. A autoridade do turno e do estado permanece no orquestrador.
 
-**Distinção entre fala e reunião.** “Tower, encerrar minha fala”, dito por participante titular, abre a confirmação do RF21. O classificador pode representá-lo como RETURN\_TO\_COORDINATOR com confirmação obrigatória e o servidor o associa ao turno vigente. A devolução explícita “Tower, devolva a palavra ao coordenador” segue sua regra própria. Para o coordenador, só um pedido explícito de finalizar a reunião abre “Você quer realmente finalizar a chamada?”. Expressões como “estou encerrando” preservam o turno. Um pedido inequívoco para passar a palavra a alguém segue o fluxo HANDOFF. Intenções independentes e conflitantes exigem esclarecimento antes de qualquer ação.
+“Tower, encerrar minha fala”, dito por participante titular, gera RELEASE\_TURN e abre a confirmação do RF21. A devolução explícita “Tower, devolva a palavra ao coordenador” aciona RETURN\_TO\_COORDINATOR. Para o coordenador, um pedido explícito de finalizar a reunião abre a confirmação de END. Expressões como “estou encerrando” preservam o turno. Um pedido inequívoco para passar a palavra a alguém segue o fluxo HANDOFF. A confirmação do APK vincula escolha, versão e titular ao pedido.
 
 #### 6.4.1 Identificação nominal e resolução de destinatários — decisão aprovada
 
@@ -239,7 +239,9 @@ O resolvedor é módulo lógico do orquestrador, não novo microsserviço. Class
 
 ### 6.5 Sensoriamento acústico passivo
 
-A cada 1–2 s, nós passivos publicam RMS dBFS e VAD booleano e descartam amostras brutas após extração local. Em ACTIVE, cruzar atividade vocal recente de passivos saudáveis com silêncio persistente no áudio admitido do orador. Se o padrão persistir, exibir ao coordenador um aviso de possível falha de captação no APK. O coordenador pode verificar o microfone ou usar os controles da sala. A telemetria alimenta apenas monitoramento. Validar janela, limiares, idade máxima e quantidade mínima de sinais nos quatro aparelhos. Com sinais vencidos ou insuficientes, indicar condição desconhecida. Em ACTIVE sem titular, indicar que a sala aguarda orador. A falta de áudio ativo nesse intervalo é esperada e não aciona o aviso de falha de captação.
+A cada segundo, os nós passivos publicam RMS dBFS e VAD booleano calculados localmente. O VAD combina energia com cruzamentos de zero em blocos de 20 ms. O APK recebe autorização passiva renovável de 4,5 s e para a leitura ao sair de ACTIVE ou assumir o turno. O orquestrador usa sinais de até 4 s e exige dois nós passivos saudáveis com atividade vocal e RMS de pelo menos −42 dBFS. O padrão só aciona o aviso quando quatro frames ativos consecutivos e recentes ficam em até −46 dBFS.
+
+Somente o coordenador recebe o aviso de possível falha de captação e decide a intervenção. Dados vencidos ou insuficientes produzem estado desconhecido. A sala em ACTIVE sem concessão indica que aguarda orador. Indicadores e estado do aviso ficam em memória no processamento e usam mensagens efêmeras. A calibração dos limiares com quatro aparelhos fica no ensaio da sala.
 
 dBFS é nível digital relativo, não pressão sonora dB SPL; comparação entre dispositivos depende de calibração/ganho. VAD detecta provável presença de voz, não identidade do falante. Múltiplos VADs ativos não comprovam sobreposição de falas. Avaliar experimentalmente utilidade e consumo energético. Fora de ACTIVE parar toda captura acústica.
 
@@ -376,7 +378,9 @@ Outros comandos incluem REVOKE\_TOKEN, RENEW\_TOKEN, MODE\_PASSIVE\_SENSING, MOD
 }
 ```
 
-PARTIAL substituível; FINAL persistido e imutável. stt.drained informa turn\_id, última sequência contígua, gaps e confirmação de persistência dos resultados finais.
+O APK substitui PARTIAL pela maior revisão do segmento. FINAL permanece imutável no PostgreSQL. O worker grava o cursor do turno e os finais com as referências de publicação na mesma transação. O orquestrador resolve o orador e encaminha os eventos de transcrição para a fila ao vivo. Na reconexão, `GET_TRANSCRIPT` recupera páginas privadas de finais, ordenadas por `final_sequence`. A parcial informa `source_end_ms`, posição do último áudio usado, para medir o atraso até a tela.
+
+`stt.drained` informa a última sequência contígua admitida, os intervalos de perda conhecidos, a situação da cauda e a confirmação de que os finais estão persistidos. O dreno de um turno só atravessa um intervalo sem áudio após a perda ter sido registrada pelo validador. Os finais persistidos e seus offsets são a fonte de texto estável para o TF-10.
 
 **Intenção candidata:**
 
@@ -424,7 +428,7 @@ minutes.completed/failed informa job\_id, snapshot\_id, versão de ata, status e
 
 END manual do coordenador com confirmação, ou END verbal explícito do coordenador titular com confirmação no APK. O encerramento individual RF21 afeta somente o turno e sua reconciliação. Em FINALIZING, bloquear novas concessões, revogar token, fixar cortes de sequência de todos os turnos, inclusive frame final curto e turnos anteriores a pausas. Aguardar confirmações, frames admitidos duráveis e STT\_DRAINED com resultados finais persistidos.
 
-O antigo timeout de 12 s passa a ser alerta inicial, não garantia de integridade. Em falta de frames, solicitar retransmissão quando possível, repetir e registrar gaps. Falha irrecuperável leva a FINALIZATION\_FAILED; coordenador pode autorizar versão parcial marcada como incompleta. Só CLOSED após snapshot e PDF persistidos.
+A espera de 12 s gera um aviso privado ao coordenador. O orquestrador preserva a barreira enquanto aguarda a parada, as lacunas recuperáveis e os recibos de dreno. Uma perda irrecuperável leva a FINALIZATION\_FAILED. O coordenador revisa as lacunas e pode autorizar uma ata parcial no APK. O snapshot registra a autorização. Uma falha do modelo ou do PDF permite nova tentativa com a mesma versão e o mesmo snapshot. O estado CLOSED exige a versão e o PDF persistidos.
 
 ### 8.2 Estrutura do PDF
 
@@ -435,7 +439,7 @@ O antigo timeout de 12 s passa a ser alerta inicial, não garantia de integridad
 5. Plano de ação: ação, responsável e prazo quando citados; caso ausente, "não informado".
 6. Estado de completude, lacunas relevantes e versão/revisão.
 
-Worker consome snapshot imutável de transcrições finais; jamais telemetria. Em reunião longa, sumarizar por trechos com evidências e consolidar. Tratar transcrição como dado, não instrução para o LLM (proteção contra prompt injection). JSON Schema valida estrutura, não veracidade; validar referências e permitir revisão humana. Renderizar HTML com escaping e recursos locais. Persistir PDF, hash e referência da versão no computador de processamento. Um operador autorizado salva ou baixa o PDF pela aplicação nesse mesmo computador. O APK recebe apenas os dados de estado permitidos pelo seu papel e os serviços de LAN não oferecem o arquivo. A chave de ingresso expira no fechamento.
+O worker usa texto final do snapshot e agrupa segmentos contíguos do mesmo turno respeitando lacunas. O Qwen recebe cada bloco como dado e devolve citações literais com identificadores de evidência. O processamento valida a estrutura, a presença de cada citação e as menções a responsáveis e prazos. As evidências permitem conferir a interpretação no PDF. O ReportLab renderiza com fontes locais. O processamento grava o PDF e confirma o hash SHA-256 na versão. O aplicativo local oferece o salvamento no computador gerador. Aos APKs são enviados estado e completude conforme o papel. A chave de ingresso expira no fechamento.
 
 ## 9. Acervo de estudo — modelos e runtimes de IA
 

@@ -38,6 +38,7 @@ A migração usa lock de banco, registra a ordem e verifica o hash de migraçõe
 - `RoomTransaction` grava turno, versão da sala, frames e finais. A chave turno/seq deduplica PCM. A chave turno/segmento deduplica finais. Dados diferentes com a mesma chave geram erro. Regras de lease, corte e continuidade seguem TF-06 e TF-08.
 - O PCM admitido fica temporariamente em `bytea` para participar da mesma transação do registro de admissão. `purged_at` permite descartar o conteúdo mantendo hash e metadados. TF-13 define prazo e remoção de dados, incluindo cópias e backups. A ata referencia o arquivo de PDF local por versão e hash.
 - `Store.publish_next` confirma a saída depois que seu callback retorna do confirm do RabbitMQ. Em falha, o evento aguarda nova tentativa com o mesmo ID. Uma queda depois do confirm e antes do registro pode gerar nova entrega. O consumidor tem de deduplicar. Configure tempo limite na conexão do publicador.
+- Os loops de controle e STT reutilizam uma conexão PostgreSQL por worker. Cada operação mantém seu limite transacional e libera o lock ao terminar.
 
 ### Reinício e backup
 
@@ -88,6 +89,44 @@ Aplique as migrações e execute `python -B -m tower_control.worker` com o ingre
 
 O controle aceita comandos e ACKs do APK, usa heartbeat e revoga concessões vencidas. O validador admite PCM do titular vigente e recupera as lacunas autorizadas pelo corte. Uma transação grava o frame, o recibo privado para o APK e a referência de encaminhamento. A outbox publica o PCM de `audio_frames` na fila `q.audio.chunks` com ID estável e hash SHA-256. A janela inicial de recuperação é de 30 s desde o corte e deixa os intervalos restantes como `IRRECOVERABLE`. [Áudio durável](../docs/tickets/TF-08-audio-duravel.md)
 
-O TF-09 consome os frames e produz texto. O TF-12 usa a barreira de finalização para gerar a ata.
+## Transcrição local
+
+Aplique as migrações, prepare `requirements-stt.txt` e as bibliotecas CUDA da bancada, e disponibilize o checkpoint convertido local do **Whisper large-v3-turbo**. Informe o diretório em `TOWER_STT_MODEL_PATH`. O worker exige os pesos e o tokenizer locais e executa em CUDA/FP16 por padrão. Emita um certificado cliente com CN `tower-svc-stt` e configure `TOWER_STT_CERT` e `TOWER_STT_KEY`. Reuse `TOWER_DATABASE_URL`, `TOWER_AMQPS_URI` e `TOWER_AMQP_CA` do controle. [Runtime faster-whisper](https://github.com/SYSTRAN/faster-whisper/tree/v1.2.1)
+
+```powershell
+python -B -m tower_stt.worker
+```
+
+Execute o worker STT em processo separado do controle. Ele consulta o PCM admitido para reconstruir o contexto e usa a fila de áudio como sinal de chegada. As parciais são efêmeras. O cursor, a revisão e cada final ficam persistidos no PostgreSQL. A outbox entrega finais e drenos à fila interna do STT, de onde o orquestrador os projeta para o APK. O TF-12 usa a barreira de finalização para gerar a ata. [Transcrição incremental](../docs/tickets/TF-09-transcricao-incremental.md)
 
 Para repetir o ensaio de controle em dois Androids descartáveis, configure também `TOWER_ANDROID_TEST_PEER` com o segundo serial e rode a suíte de processamento com os dois APKs instalados. [TF-06](../docs/tickets/TF-06-controle-de-turno.md) · [TF-07](../docs/tickets/TF-07-controles-android.md)
+
+## Comandos de voz
+
+Execute o classificador em processo separado. Emita o certificado cliente com CN `tower-svc-intent`, informe seu caminho e o da chave em `TOWER_INTENT_CERT` e `TOWER_INTENT_KEY` e reutilize `TOWER_DATABASE_URL`, `TOWER_AMQPS_URI` e `TOWER_AMQP_CA`.
+
+```powershell
+python -B -m tower_intent.worker
+```
+
+Os comandos principais usam regras locais. Para habilitar as formulações complementares, carregue o Qwen2.5-7B-Instruct Q4_K_M no servidor local do llama.cpp ou Ollama e aponte `TOWER_INTENT_MODEL_URL` para a origem HTTP de loopback. O orquestrador revalida a fala, o nome, o papel e o turno antes de aceitar o candidato. [Servidor llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) · [TF-10](../docs/tickets/TF-10-intencao-e-nomes.md)
+
+## Monitoramento de captação
+
+O worker de controle cruza o RMS e VAD efêmeros dos APKs passivos com o RMS das últimas amostras admitidas do titular. As amostras dos passivos ficam nos aparelhos. O card de captação é privado do coordenador e não é usado como entrada da transcrição nem de um snapshot da ata. [TF-11](../docs/tickets/TF-11-sensoriamento-passivo.md)
+
+## Ata e salvamento do PDF
+
+Aplique as migrações e instale `requirements-minutes.txt` no ambiente do processamento. Carregue o Qwen2.5-7B-Instruct Q4_K_M por um servidor local do llama.cpp com HTTP em loopback e contexto de 4.096 tokens ou mais. Configure `TOWER_MINUTES_MODEL_URL` com sua origem. Emita um certificado cliente com CN `tower-svc-minutes`, indique o certificado e a chave por `TOWER_MINUTES_CERT` e `TOWER_MINUTES_KEY` e reutilize `TOWER_DATABASE_URL`, `TOWER_AMQPS_URI` e `TOWER_AMQP_CA`.
+
+```powershell
+python -B -m tower_minutes.worker
+```
+
+Os arquivos são gravados em `projeto-final/dados/atas` por padrão. Use `TOWER_MINUTES_DIR` para um caminho local dedicado, configurado tanto no worker quanto no aplicativo de salvamento. No computador de processamento, abra o aplicativo de atas em um terminal com o DSN configurado, selecione a ata e clique em **Salvar PDF…**.
+
+```powershell
+python -B -m tower_minutes.local
+```
+
+A lista apresenta versões prontas de salas fechadas. A cópia local é validada pelo SHA-256 antes de concluir o salvamento. O APK exibe o estado e apresenta ao coordenador a confirmação de ata parcial ou a nova tentativa quando necessário. [TF-12](../docs/tickets/TF-12-dreno-e-ata.md)

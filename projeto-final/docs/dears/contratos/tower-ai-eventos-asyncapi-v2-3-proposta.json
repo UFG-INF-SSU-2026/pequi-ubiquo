@@ -3,7 +3,7 @@
   "info": {
     "title": "Tower AI · eventos do orquestrador",
     "version": "2.3.0-draft",
-    "description": "Topologia da seção 7. O TF-08 implementa o formato de áudio, o recibo durável e o ACK estendido. O aviso de captação pertence ao TF-11."
+    "description": "Topologia da seção 7. Inclui áudio durável, transcrição, comandos de voz e aviso cooperativo de captação."
   },
   "servers": {
     "lan": {
@@ -72,6 +72,9 @@
         },
         "VoiceClarification": {
           "$ref": "#/components/messages/VoiceClarification"
+        },
+        "MinutesStatus": {
+          "$ref": "#/components/messages/MinutesStatus"
         }
       }
     },
@@ -96,6 +99,15 @@
         }
       }
     },
+    "deviceTranscript": {
+      "address": "q.device.live.{device_id}",
+      "description": "Projeção temporária para o APK por room.{room_id}.transcript. Finais também são recuperáveis pela fila privada.",
+      "parameters": { "device_id": { "description": "Identificador do aparelho inscrito na sala." } },
+      "messages": {
+        "Transcript": { "$ref": "#/components/messages/Transcript" },
+        "Drained": { "$ref": "#/components/messages/Drained" }
+      }
+    },
     "intentResults": {
       "address": "q.intent.results",
       "description": "Candidato de intenção com evidência.",
@@ -103,6 +115,13 @@
         "Intent": {
           "$ref": "#/components/messages/Intent"
         }
+      }
+    },
+    "intentRequests": {
+      "address": "q.intent.requests",
+      "description": "Texto final de uma fala separada por silêncio, com versões, segmento de evidência e prazo.",
+      "messages": {
+        "IntentRequest": { "$ref": "#/components/messages/IntentRequest" }
       }
     },
     "minutesBuild": {
@@ -155,11 +174,19 @@
         "$ref": "#/channels/sttPartials"
       }
     },
+    "sendDeviceTranscript": {
+      "action": "send",
+      "channel": { "$ref": "#/channels/deviceTranscript" }
+    },
     "consumeIntentResults": {
       "action": "receive",
       "channel": {
         "$ref": "#/channels/intentResults"
       }
+    },
+    "sendIntentRequest": {
+      "action": "send",
+      "channel": { "$ref": "#/channels/intentRequests" }
     },
     "enqueueMinutes": {
       "action": "send",
@@ -291,6 +318,7 @@
         "contentType": "application/json",
         "payload": {
           "type": "object",
+          "additionalProperties": false,
           "properties": {
             "schema_version": {
               "type": "integer",
@@ -310,10 +338,6 @@
               "type": "string",
               "format": "date-time"
             },
-            "correlation_id": {
-              "type": "string",
-              "minLength": 1
-            },
             "device_id": {
               "type": "string",
               "minLength": 1
@@ -324,8 +348,12 @@
                 "PASSIVE_SENSING"
               ]
             },
+            "session_id": { "type": "string", "minLength": 1 },
+            "room_version": { "type": "integer", "minimum": 0 },
+            "sample_seq": { "type": "integer", "minimum": 0 },
             "rms_dbfs": {
               "type": "number",
+              "minimum": -120,
               "maximum": 0
             },
             "voice_activity_detected": {
@@ -344,6 +372,9 @@
             "room_id",
             "timestamp_utc",
             "device_id",
+            "session_id",
+            "room_version",
+            "sample_seq",
             "sensor_mode",
             "rms_dbfs",
             "voice_activity_detected",
@@ -397,6 +428,11 @@
                 "HANDOFF",
                 "RECLAIM_TOKEN",
                 "GET_STATE",
+                "GET_TRANSCRIPT",
+                "CONFIRM_VOICE",
+                "CANCEL_VOICE",
+                "AUTHORIZE_PARTIAL_MINUTES",
+                "RETRY_MINUTES",
                 "RELEASE_TURN"
               ],
               "description": "Ninguém / voltar é uma ação da interface e não é transmitida. RELEASE_TURN encerra a fala do participante titular. END conclui a reunião por decisão do coordenador."
@@ -404,6 +440,11 @@
             "target_device_id": {
               "type": "string",
               "minLength": 1
+            },
+            "after_final_sequence": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Cursor do GET_TRANSCRIPT. Zero solicita desde o início."
             },
             "expected_turn_id": {
               "type": "string",
@@ -425,11 +466,14 @@
             "room_id",
             "timestamp_utc",
             "actor_id",
-            "expected_room_version",
             "action"
           ],
           "description": "Autorização deriva da identidade AMQPS e do estado oficial. HANDOFF por participante exige titularidade e vínculo ao turno. Coordenador pode direcionar a fala durante ACTIVE mesmo fora do turno. RELEASE_TURN exige participante titular, com confirmação no APK tanto para pedido na tela quanto para pedido verbal explícito de encerrar a própria fala. END é privativo do coordenador, após confirmação de finalização.",
           "allOf": [
+            {
+              "if": { "properties": { "action": { "not": { "const": "GET_TRANSCRIPT" } } } },
+              "then": { "required": ["expected_room_version"] }
+            },
             {
               "if": {
                 "properties": {
@@ -597,6 +641,7 @@
             "available": {
               "type": "boolean"
             },
+            "passive_capable": { "type": "boolean" },
             "turn_id": {
               "type": "string",
               "minLength": 1
@@ -663,6 +708,7 @@
                 "MODE_PASSIVE_SENSING",
                 "MODE_OFF",
                 "ROOM_STATE",
+                "TRANSCRIPT_HISTORY",
                 "TURN_RECEIPT"
               ]
             },
@@ -689,6 +735,14 @@
             "snapshot": {
               "type": "object",
               "description": "Estado oficial, versão, integrantes e turno. Receber o snapshot por si só preserva o microfone parado."
+            },
+            "after_final_sequence": { "type": "integer", "minimum": 0 },
+            "more": { "type": "boolean" },
+            "segments": {
+              "type": "array",
+              "maxItems": 40,
+              "description": "Página privada de finais com turno, série, segmento, revisão, orador, offsets e texto.",
+              "items": { "type": "object" }
             },
             "last_attempted_chunk_seq": {
               "type": "integer",
@@ -841,24 +895,22 @@
               "type": "string",
               "format": "date-time"
             },
-            "correlation_id": {
-              "type": "string",
-              "minLength": 1
-            },
+            "command": { "const": "CAPTURE_QUALITY" },
+            "device_id": { "type": "string", "minLength": 1 },
+            "room_version": { "type": "integer", "minimum": 0 },
             "turn_id": {
-              "type": "string",
+              "type": ["string", "null"],
               "minLength": 1
-            },
-            "token_version": {
-              "type": "integer",
-              "minimum": 0
             },
             "condition": {
               "type": "string",
               "enum": [
-                "OK",
-                "POSSIVEL_FALHA",
-                "DESCONHECIDA"
+                "OFF",
+                "AWAITING_SPEAKER",
+                "UNKNOWN",
+                "NORMAL_SILENCE",
+                "AUDIO_PRESENT",
+                "POSSIBLE_CAPTURE_FAILURE"
               ]
             },
             "observed_at": {
@@ -880,7 +932,9 @@
             "room_id",
             "timestamp_utc",
             "turn_id",
-            "token_version",
+            "command",
+            "device_id",
+            "room_version",
             "condition",
             "observed_at",
             "expires_at",
@@ -947,6 +1001,13 @@
               "type": "integer",
               "minimum": 0
             },
+            "source_end_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Posição final do áudio usado para esta parcial, para medir o atraso percebido."
+            },
+            "speaker": { "type": "string", "description": "Nome resolvido pelo orquestrador na projeção para o APK." },
+            "final_sequence": { "type": "integer", "minimum": 1, "description": "Cursor durável do final na projeção." },
             "text": {
               "type": "string"
             }
@@ -1005,8 +1066,11 @@
             },
             "last_durably_admitted_contiguous_seq": {
               "type": "integer",
-              "minimum": 0
+              "minimum": -1
             },
+            "finals_persisted": { "const": true },
+            "capture_tail_unknown": { "type": "boolean" },
+            "command": { "const": "STT_DRAINED", "description": "Identificador na projeção para o APK." },
             "gaps": {
               "type": "array",
               "items": {
@@ -1035,8 +1099,33 @@
             "timestamp_utc",
             "turn_id",
             "token_version",
+            "last_durably_admitted_contiguous_seq",
+            "finals_persisted",
+            "capture_tail_unknown",
             "gaps"
           ]
+        }
+      },
+      "IntentRequest": {
+        "name": "intent.classify",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "schema_version": { "const": 2 },
+            "room_id": { "type": "string" },
+            "device_id": { "type": "string" },
+            "turn_id": { "type": "string" },
+            "room_version": { "type": "integer", "minimum": 0 },
+            "token_version": { "type": "integer", "minimum": 0 },
+            "message_id": { "type": "string" },
+            "timestamp_utc": { "type": "string", "format": "date-time" },
+            "expires_at": { "type": "string", "format": "date-time" },
+            "text": { "type": "string", "maxLength": 800 },
+            "evidence_segment_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+          },
+          "required": ["schema_version", "room_id", "device_id", "turn_id", "room_version", "token_version",
+                       "message_id", "timestamp_utc", "expires_at", "text", "evidence_segment_ids"]
         }
       },
       "Intent": {
@@ -1075,18 +1164,20 @@
               "type": "integer",
               "minimum": 0
             },
+            "device_id": { "type": "string", "minLength": 1 },
+            "room_version": { "type": "integer", "minimum": 0 },
             "intent": {
               "type": "string",
               "enum": [
                 "NONE",
                 "HANDOFF",
                 "RETURN_TO_COORDINATOR",
-                "END_MEETING"
+                "RELEASE_TURN",
+                "END"
               ]
             },
             "mentioned_name": {
-              "type": "string",
-              "minLength": 1
+              "type": "string"
             },
             "evidence_segment_ids": {
               "type": "array",
@@ -1107,11 +1198,14 @@
             "timestamp_utc",
             "turn_id",
             "token_version",
+            "device_id",
+            "room_version",
+            "correlation_id",
             "intent",
             "evidence_segment_ids",
             "requires_confirmation"
           ],
-          "description": "Comando verbal explícito para encerrar a própria fala do participante é um candidato RETURN_TO_COORDINATOR com requires_confirmation=true. Expressões genéricas do coordenador preservam o turno. END_MEETING exige pedido explícito do coordenador titular e confirmação. A passagem automática exige o conteúdo integral de Nome e pelo menos um sobrenome do campo Sobrenome com uma correspondência elegível. Ambiguidade gera seleção no APK do titular."
+          "description": "RELEASE_TURN e END são candidatos que exigem confirmação no APK. O orquestrador revalida papel, versões e a evidência do pedido. Ambiguidade gera seleção no APK do titular."
         }
       },
       "MinutesBuild": {
@@ -1150,6 +1244,7 @@
               "type": "string",
               "minLength": 1
             },
+            "version": { "type": "integer", "minimum": 1 },
             "expected_turns": {
               "type": "array",
               "items": {
@@ -1161,11 +1256,12 @@
                   },
                   "last_chunk_seq": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": -1
                   }
                 },
                 "required": [
-                  "turn_id"
+                  "turn_id",
+                  "last_chunk_seq"
                 ]
               }
             },
@@ -1173,7 +1269,7 @@
               "type": "string",
               "enum": [
                 "COMPLETE",
-                "INCOMPLETE"
+                "PARTIAL"
               ]
             },
             "ended_by": {
@@ -1188,6 +1284,7 @@
             "timestamp_utc",
             "job_id",
             "snapshot_id",
+            "version",
             "expected_turns",
             "completeness",
             "ended_by"
@@ -1232,18 +1329,17 @@
             },
             "version": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 1
             },
             "status": {
               "type": "string",
               "enum": [
-                "COMPLETED",
+                "READY",
                 "FAILED"
               ]
             },
-            "error_code": {
-              "type": "string",
-              "minLength": 1
+            "code": {
+              "enum": ["PDF_ERROR", "EVIDENCE_REJECTED", "MODEL_ERROR"]
             }
           },
           "required": [
@@ -1253,8 +1349,45 @@
             "timestamp_utc",
             "job_id",
             "snapshot_id",
+            "version",
             "status"
           ]
+        }
+      },
+      "MinutesStatus": {
+        "name": "room.minutes.status",
+        "description": "O APK recebe estado e completude. A lista de lacunas e o motivo de falha são privativos do coordenador.",
+        "contentType": "application/json",
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema_version": { "const": 2 },
+            "command": { "const": "MINUTES_STATUS" },
+            "message_id": { "type": "string" },
+            "room_id": { "type": "string" },
+            "device_id": { "type": "string" },
+            "room_version": { "type": "integer", "minimum": 0 },
+            "timestamp_utc": { "type": "string", "format": "date-time" },
+            "status": { "enum": ["DRAINING", "LOSS", "BUILDING", "FAILED", "READY"] },
+            "reason": { "enum": [null, "DRAIN_WAIT", "CAPTURE_LOSS", "PDF_ERROR", "EVIDENCE_REJECTED", "MODEL_ERROR"] },
+            "complete": { "type": "boolean" },
+            "losses": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "turn": { "type": "integer", "minimum": 0 },
+                  "cause": { "type": "string" },
+                  "first_seq": { "type": "integer", "minimum": 0 },
+                  "last_seq": { "type": "integer", "minimum": 0 }
+                },
+                "required": ["turn", "cause"]
+              }
+            }
+          },
+          "required": ["schema_version", "command", "message_id", "room_id", "device_id", "room_version",
+                       "timestamp_utc", "status"]
         }
       },
       "RoomCommandResult": {
@@ -1343,10 +1476,13 @@
               "type": "integer",
               "minimum": 0
             },
-            "requester_device_id": {
+            "device_id": {
               "type": "string",
               "minLength": 1
             },
+            "room_version": { "type": "integer", "minimum": 0 },
+            "command": { "enum": ["VOICE_PROMPT", "VOICE_FEEDBACK"] },
+            "expires_at": { "type": "string", "format": "date-time" },
             "clarification_id": {
               "type": "string",
               "minLength": 1
@@ -1356,7 +1492,11 @@
               "enum": [
                 "AMBIGUOUS",
                 "GIVEN_NAME_REQUIRED",
-                "SURNAME_REQUIRED"
+                "SURNAME_REQUIRED",
+                "NOT_FOUND",
+                "UNAVAILABLE",
+                "RELEASE_TURN",
+                "END"
               ]
             },
             "candidates": {
@@ -1364,30 +1504,22 @@
               "items": {
                 "type": "object",
                 "properties": {
-                  "participant_id": {
+                  "name": {
                     "type": "string",
                     "minLength": 1
                   },
-                  "full_name": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "eligible": {
+                  "available": {
                     "type": "boolean"
                   },
-                  "target_device_id": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "disambiguation_label": {
+                  "device_id": {
                     "type": "string",
                     "minLength": 1
                   }
                 },
                 "required": [
-                  "participant_id",
-                  "full_name",
-                  "eligible"
+                  "device_id",
+                  "name",
+                  "available"
                 ]
               }
             }
@@ -1399,11 +1531,16 @@
             "timestamp_utc",
             "turn_id",
             "token_version",
-            "requester_device_id",
-            "clarification_id",
+            "device_id",
+            "room_version",
+            "command",
             "reason"
           ],
           "allOf": [
+            {
+              "if": { "properties": { "command": { "const": "VOICE_PROMPT" } } },
+              "then": { "required": ["clarification_id", "expires_at", "candidates"] }
+            },
             {
               "if": {
                 "properties": {
