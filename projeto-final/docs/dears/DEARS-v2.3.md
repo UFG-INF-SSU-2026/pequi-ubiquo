@@ -287,17 +287,19 @@ Campos comuns: schema\_version=2, message\_id único, room\_id, timestamp\_utc e
   "device_id": "dev_coord_01",
   "turn_id": "turn_07",
   "token_version": 12,
+  "session_id": "capture-session-01",
   "chunk_seq": 42,
   "sample_offset": 336000,
   "duration_ms": 500,
   "sample_rate": 16000,
   "channels": 1,
   "format": "pcm_s16le",
+  "final": false,
   "timestamp_utc": "2026-11-29T14:04:12Z"
 }
 ```
 
-Sequência começa em zero por turno; sample\_offset conta amostras desde início do turno. O nome/autoria é resolvido no servidor.
+A sequência começa em zero por turno e `sample_offset` avança 8.000 amostras por frame. O validador resolve a autoria pela fila autenticada e verifica o vínculo com a sessão da concessão. O frame curto usa `final: true` e é admitido na posição do corte. `duration_ms` arredonda para cima a duração das amostras. Na fila do STT, `message_id` passa a ser o ID estável da outbox, `correlation_id` referencia o frame publicado pelo APK e `sha256` identifica o PCM persistido.
 
 **Telemetria passiva:**
 
@@ -353,7 +355,7 @@ Ações START, PAUSE, RESUME, END, HANDOFF, RECLAIM\_TOKEN, RELEASE\_TURN e GET\
 }
 ```
 
-Outros comandos incluem REVOKE\_TOKEN, RENEW\_TOKEN, MODE\_PASSIVE\_SENSING, MODE\_OFF, ROOM\_STATE e TURN\_RECEIPT. ACK\_ACTIVE confirma prontidão da captação e ACK\_REVOKED confirma parada, vinculados ao turno, versão e correlação. A revogação informa o último frame tentado ou `-1`. O recibo do processamento usa a maior sequência contígua persistida, o corte e os intervalos de lacuna. A renovação usa o nonce e a identidade da sessão do heartbeat, preservando a versão da concessão.
+Outros comandos incluem REVOKE\_TOKEN, RENEW\_TOKEN, MODE\_PASSIVE\_SENSING, MODE\_OFF, ROOM\_STATE e TURN\_RECEIPT. ACK\_ACTIVE confirma prontidão da captação e ACK\_REVOKED confirma parada, vinculados ao turno, à versão e à correlação. O APK informa o último frame tentado, o último frame produzido e a última sequência contígua que recebeu como admitida. O processamento calcula a sequência contígua oficial a partir do banco e fixa o corte. TURN\_RECEIPT inclui `gaps` para reenvio, `irrecoverable_gaps` para perdas conhecidas e `capture_tail_unknown` quando o progresso final do aparelho é desconhecido. A renovação usa o nonce e a identidade da sessão do heartbeat, preservando a versão da concessão.
 
 **Transcrição:**
 
@@ -524,7 +526,9 @@ PostgreSQL é fonte de verdade do estado da sala. RabbitMQ transporta eventos, n
 | Minutes | snapshot\_id, versão, status, caminho/ID, hash e completude |
 | Inbox/Outbox | message\_id, payload, processamento e publicação |
 
-Validador grava frame admitido e evento de encaminhamento em transação, com unicidade por turno/seq; duplicatas não geram novo áudio. STT reconstitui buffer a partir de frames duráveis via interface interna autorizada ou replay pelo orquestrador. ACK de consumo após gravação recuperável; publisher confirm não significa transcrição concluída. Usar outbox para não perder evento entre commit e publicação; deduplicar consumidores. APK mantém buffer temporário limitado para mensagens não confirmadas e retransmite apenas quando autorizado pelo corte do turno. Em falta irrecuperável, registrar lacuna.
+O validador grava na mesma transação o frame admitido, a referência de encaminhamento ao STT e o recibo privado `AUDIO_ADMISSION`. A unicidade por turno e sequência conserva um único PCM e uma única referência de áudio, mesmo em reentregas. O confirm do RabbitMQ indica que o broker aceitou a publicação. O recibo de aplicação indica que o processamento gravou o frame e informa o prefixo contíguo admitido. STT reconstitui o buffer pelos frames duráveis via interface interna autorizada ou replay pelo orquestrador.
+
+O APK mantém até 32 frames pendentes em memória e reenvia somente as lacunas autorizadas no corte. A janela inicial de recuperação dura 30 s após o corte. Ao expirar, o processamento preserva os intervalos ainda ausentes como `IRRECOVERABLE` para o fluxo de fechamento parcial. Se o app perder o histórico em memória, o servidor usa o último progresso conhecido e sinaliza a extensão desconhecida da cauda do turno. A aferição desses limites na LAN fica no TF-14. [Áudio durável](../tickets/TF-08-audio-duravel.md)
 
 Após reinício do orquestrador, reconstituir sessão, invalidar concessões anteriores, entrar RECOVERING e reconciliar filas/turnos. Após reconexão, APK solicita estado e texto final, rejeita comandos obsoletos. STT/PDF têm retries idempotentes limitados e fila de falha. Broker/banco únicos são pontos de falha do MVP; backup e recuperação são obrigatórios, alta disponibilidade é evolução.
 

@@ -69,7 +69,7 @@ class MicrophoneService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     @SuppressLint("MissingPermission")
-    internal suspend fun capture(deadline: Long): Boolean {
+    internal suspend fun capture(deadline: Long, onSamples: (ShortArray, Int) -> Unit = { _, _ -> }): Boolean {
         val ready = CompletableDeferred<Boolean>()
         val audio = synchronized(lock) {
             if (!available.value || deadline <= SystemClock.elapsedRealtime() || !permission()) return false
@@ -91,7 +91,7 @@ class MicrophoneService : Service() {
                     if (recorder !== audio) return@launch
                     audio.startRecording()
                 }
-                val samples = ShortArray(320)
+                val samples = ShortArray(640)
                 val manager = getSystemService(AudioManager::class.java)
                 while (true) {
                     if (!permission() || manager.mode == AudioManager.MODE_IN_CALL ||
@@ -105,22 +105,22 @@ class MicrophoneService : Service() {
                             interrupted = true
                             AudioRecord.ERROR
                         } else {
-                            audio.read(samples, 0, samples.size, AudioRecord.READ_NON_BLOCKING)
+                            val size = audio.read(samples, 0, samples.size, AudioRecord.READ_NON_BLOCKING)
+                            if (size > 0) {
+                                onSamples(samples, size)
+                                if (!ready.isCompleted) {
+                                    capturing.value = true
+                                    ready.complete(true)
+                                }
+                            }
+                            size
                         }
                     }
                     if (read < 0) {
                         interrupted = true
                         break
                     }
-                    if (read > 0 && !ready.isCompleted) {
-                        synchronized(lock) {
-                            if (recorder === audio && SystemClock.elapsedRealtime() < expiresAt) {
-                                capturing.value = true
-                                ready.complete(true)
-                            }
-                        }
-                    }
-                    delay(20)
+                    if (read == 0) delay(10)
                 }
             } catch (_: IllegalStateException) {
                 interrupted = true

@@ -86,6 +86,8 @@ Para incluir o cliente Android no ensaio de bancada, instale o APK debug e o APK
 
 Aplique as migrações e execute `python -B -m tower_control.worker` com o ingresso e RabbitMQ ativos. Reuse `TOWER_DATABASE_URL` e `TOWER_AMQPS_URI` do processamento. Configure `TOWER_AMQP_CA`, `TOWER_VALIDATOR_CERT`, `TOWER_VALIDATOR_KEY`, `TOWER_ORCHESTRATOR_CERT` e `TOWER_ORCHESTRATOR_KEY` com arquivos locais. Os certificados cliente usam CN `tower-svc-validator` e `tower-svc-orchestrator`. O consumidor obtém o autor e a sala da fila provisionada, confirma a entrega após a transação de controle e entrega a outbox com publisher confirms.
 
-O controle aceita comandos e ACKs do APK, usa heartbeat e revoga concessões vencidas. Até o TF-08, o adaptador encaminha mensagens de áudio recebidas fora do fluxo implementado para a fila de falhas. O TF-12 consome a barreira de finalização para gerar a ata.
+O controle aceita comandos e ACKs do APK, usa heartbeat e revoga concessões vencidas. O validador admite PCM do titular vigente e recupera as lacunas autorizadas pelo corte. Uma transação grava o frame, o recibo privado para o APK e a referência de encaminhamento. A outbox publica o PCM de `audio_frames` na fila `q.audio.chunks` com ID estável e hash SHA-256. A janela inicial de recuperação é de 30 s desde o corte e deixa os intervalos restantes como `IRRECOVERABLE`. [Áudio durável](../docs/tickets/TF-08-audio-duravel.md)
+
+O TF-09 consome os frames e produz texto. O TF-12 usa a barreira de finalização para gerar a ata.
 
 Para repetir o ensaio de controle em dois Androids descartáveis, configure também `TOWER_ANDROID_TEST_PEER` com o segundo serial e rode a suíte de processamento com os dois APKs instalados. [TF-06](../docs/tickets/TF-06-controle-de-turno.md) · [TF-07](../docs/tickets/TF-07-controles-android.md)

@@ -16,6 +16,7 @@ class Event:
     exchange: str
     routing_key: str
     payload: dict
+    body: bytes | None = None
 
 
 class RoomTransaction:
@@ -41,11 +42,13 @@ class RoomTransaction:
             raise ValueError("Versão da sala desatualizada")
         return result[0]
 
-    def enqueue(self, event_id: str, exchange: str, routing_key: str, payload: dict):
+    def enqueue(self, event_id: str, exchange: str, routing_key: str, payload: dict,
+                *, audio_frame: tuple[str, int] | None = None):
+        turn, seq = audio_frame or (None, None)
         self.conn.execute(
-            """INSERT INTO outbox (event_id, room_id, exchange, routing_key, payload)
-               VALUES (%s, %s, %s, %s, %s)""",
-            (event_id, self.room_id, exchange, routing_key, Jsonb(payload)),
+            """INSERT INTO outbox (event_id, room_id, exchange, routing_key, payload, audio_turn_id, audio_chunk_seq)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            (event_id, self.room_id, exchange, routing_key, Jsonb(payload), turn, seq),
         )
 
     def _check_turn(self, turn_id: str):
@@ -157,7 +160,9 @@ class Store:
         error = None
         with psycopg.connect(self.dsn) as conn:
             row = conn.execute(
-                """SELECT event_id, room_id, exchange, routing_key, payload
+                """SELECT event_id, room_id, exchange, routing_key, payload,
+                          (SELECT f.pcm FROM audio_frames AS f
+                           WHERE f.turn_id=pending.audio_turn_id AND f.chunk_seq=pending.audio_chunk_seq)
                    FROM outbox AS pending
                    WHERE published_at IS NULL AND next_attempt_at <= clock_timestamp()
                      AND (%s::text IS NULL OR room_id = %s) AND (%s::text IS NULL OR exchange = %s)

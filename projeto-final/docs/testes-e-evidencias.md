@@ -77,6 +77,43 @@ Sessão de 29/11/2026 sobre `3108936`, com dois AVDs Android 15, serviços locai
 
 A suíte do processamento passou com 19 testes em 48,974 s. Também passaram quatro testes TA01, um ensaio TA03 e a regressão instrumentada do perfil. A saída WAN desligada e os quatro aparelhos na LAN física integram o TF-15.
 
+### Verificação do TF-08
+
+Em 29/11/2026, o fluxo em dois Androids 15/API 35 entregou PCM de quatro turnos ao consumidor de teste da fila `q.audio.chunks`, com bytes e SHA-256 iguais aos do PostgreSQL. Um APK reconectou durante a reunião, recuperou o frame final do turno interrompido e só retomou a captura após uma nova concessão. A regressão também confirmou a parada por bloqueio da tela, a devolução ao coordenador e a transição para finalização.
+
+| Execução | Resultado |
+| --- | --- |
+| Processamento com os dois AVDs, PostgreSQL 18.7 e RabbitMQ 4.4.1 | 21 testes passaram em 63,115 s, incluindo corte, duplicata, frame divergente, lacuna irrecuperável e retomada da outbox após uma falha de publicação. |
+| Build offline e testes JVM | APK e instrumentação compilados. Os cinco testes JVM passaram. |
+| Instrumentação Android | Cinco testes passaram em 9,101 s para perfil, controles e microfone. |
+| Regressões de fundação e broker | Os quatro testes TA01 e o cenário mTLS e reentrega do TA03 passaram. |
+| Q0 e diff | Verificação do acervo na raiz Git no início e no fechamento e checagem de whitespace do diff. |
+
+Na bancada, o SDK local estava em `projeto-final/dados/android-toolchain/sdk` e o JDK era a versão 21. O APK de depuração e a instrumentação foram instalados nos dois AVDs com `adb install -r`. Os comandos abaixo usam `adb` e Python no PATH e o Docker Desktop ativo.
+
+```powershell
+# Da raiz Git
+python -B projeto-final/docs/verificar_acervo.py
+git -c core.safecrlf=false diff --check
+& 'marco-4/servidor/.venv/Scripts/python.exe' -B -m unittest discover -s projeto-final/docs -p test_fundacao.py -v
+
+# Em projeto-final/mobile
+.\gradlew.bat --offline :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
+adb -s emulator-5564 shell am instrument -w -e class br.ufg.towerai.MicrophoneServiceTest,br.ufg.towerai.MeetingControlsTest,br.ufg.towerai.ProfileFlowTest br.ufg.towerai.finalapp.test/androidx.test.runner.AndroidJUnitRunner
+
+# Em projeto-final/processamento
+$env:TOWER_ANDROID_TEST_SERIAL = 'emulator-5564'
+$env:TOWER_ANDROID_TEST_PEER = 'emulator-5566'
+$env:TOWER_ADB = (Get-Command adb).Source
+& '../dados/venv/Scripts/python.exe' -B -m unittest discover -s tests -v
+
+# Em projeto-final/broker
+$env:TOWER_OPENSSL = 'C:/Program Files/Git/usr/bin/openssl.exe'
+python -B -m unittest discover -s tests -v
+```
+
+O aceite AC05 inclui transcrição, que segue no TF-09. A verificação em LAN física sem internet segue no TF-15. [Registro do TF-08](tickets/TF-08-audio-duravel.md)
+
 ## Cenários de aceite do projeto final
 
 Os cenários estão **planejados**. Cada ticket pode exercitar uma parte com testes de domínio, contrato ou integração antes do ensaio completo. Registrar versão, host, versões do Android, relógio de medição, parâmetros, ações, resultados e links de evidência.

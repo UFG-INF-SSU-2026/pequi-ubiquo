@@ -3,7 +3,7 @@
   "info": {
     "title": "Tower AI · eventos do orquestrador",
     "version": "2.3.0-draft",
-    "description": "Proposta para revisar com a topologia da seção 7. Campos de recibo durável, ACK estendido e aviso de captação são candidatos."
+    "description": "Topologia da seção 7. O TF-08 implementa o formato de áudio, o recibo durável e o ACK estendido. O aviso de captação pertence ao TF-11."
   },
   "servers": {
     "lan": {
@@ -42,7 +42,7 @@
     },
     "admittedAudio": {
       "address": "q.audio.chunks",
-      "description": "Fila interna de frames admitidos.",
+      "description": "Fila interna de frames admitidos. O processamento publica o ID estável da outbox, o hash SHA-256 e a correlação com o ID enviado pelo APK.",
       "messages": {
         "AudioFrame": {
           "$ref": "#/components/messages/AudioFrame"
@@ -213,6 +213,11 @@
               "type": "integer",
               "minimum": 0
             },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Sessão da concessão original, preservada no reenvio."
+            },
             "device_id": {
               "type": "string",
               "minLength": 1
@@ -247,6 +252,15 @@
               "enum": [
                 "pcm_s16le"
               ]
+            },
+            "final": {
+              "type": "boolean",
+              "description": "Verdadeiro para o último frame curto, admitido na posição do corte."
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "Hash incluído pelo processamento na publicação para o STT."
             }
           },
           "required": [
@@ -256,13 +270,15 @@
             "timestamp_utc",
             "turn_id",
             "token_version",
+            "session_id",
             "device_id",
             "chunk_seq",
             "sample_offset",
             "duration_ms",
             "sample_rate",
             "channels",
-            "format"
+            "format",
+            "final"
           ]
         },
         "payload": {
@@ -508,7 +524,16 @@
             "last_attempted_chunk_seq": {
               "type": "integer",
               "minimum": -1,
-              "description": "Último frame tentado. -1 indica ausência de frames."
+              "description": "Última sequência cuja publicação foi tentada. -1 indica ausência de tentativa."
+            },
+            "last_produced_chunk_seq": {
+              "type": "integer",
+              "minimum": -1,
+              "description": "Última sequência produzida no APK, incluindo o frame final curto."
+            },
+            "capture_history_available": {
+              "type": "boolean",
+              "description": "Informa se o APK preservou em memória o progresso do turno."
             },
             "last_durably_admitted_contiguous_seq": {
               "type": "integer",
@@ -579,6 +604,11 @@
             "token_version": {
               "type": "integer",
               "minimum": 0
+            },
+            "last_produced_chunk_seq": {
+              "type": "integer",
+              "minimum": -1,
+              "description": "Progresso observado pelo aparelho para o turno ativo."
             }
           },
           "required": [
@@ -674,6 +704,7 @@
             },
             "gaps": {
               "type": "array",
+              "description": "Intervalos pendentes autorizados para retransmissão.",
               "items": {
                 "type": "array",
                 "minItems": 2,
@@ -683,6 +714,20 @@
                   "minimum": 0
                 }
               }
+            },
+            "irrecoverable_gaps": {
+              "type": "array",
+              "description": "Intervalos que ficaram sem PCM após expirar a janela de recuperação.",
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "integer", "minimum": 0 }
+              }
+            },
+            "capture_tail_unknown": {
+              "type": "boolean",
+              "description": "Indica perda do progresso local depois da última posição conhecida."
             }
           },
           "required": [
@@ -736,9 +781,23 @@
               "type": "string",
               "minLength": 1
             },
-            "last_durably_admitted_contiguous_seq": {
+            "room_version": {
               "type": "integer",
               "minimum": 0
+            },
+            "command": {
+              "const": "AUDIO_ADMISSION"
+            },
+            "status": {
+              "enum": ["ADMITTED", "ALREADY_ADMITTED"]
+            },
+            "chunk_seq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "last_durably_admitted_contiguous_seq": {
+              "type": "integer",
+              "minimum": -1
             }
           },
           "required": [
@@ -748,7 +807,13 @@
             "timestamp_utc",
             "turn_id",
             "token_version",
-            "device_id"
+            "device_id",
+            "room_version",
+            "correlation_id",
+            "command",
+            "status",
+            "chunk_seq",
+            "last_durably_admitted_contiguous_seq"
           ]
         }
       },

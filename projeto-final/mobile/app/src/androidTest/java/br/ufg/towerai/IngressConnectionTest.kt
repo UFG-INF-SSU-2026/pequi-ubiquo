@@ -89,47 +89,80 @@ class IngressConnectionTest {
         val tests = InstrumentationRegistry.getInstrumentation()
         tests.uiAutomation.grantRuntimePermission(tests.targetContext.packageName, Manifest.permission.RECORD_AUDIO)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
+            fun arm() = scenario.onActivity { activity ->
                 ContextCompat.startForegroundService(activity, Intent(activity, MicrophoneService::class.java))
             }
-            client.connect(room).use { connection ->
-                val control = RoomSession(room, connection)
-                coroutineScope {
-                    val transport = launch { control.run() }
-                    try {
-                        if (room.role == "COORDINATOR") {
-                            val initial = await(control, "dois microfones habilitados") {
-                                it.members.count { member -> member.available } == 2
-                            }
-                            control.command("START", initial)
-                            val first = awaitSpeaking(control, room, -1)
-                            val target = first.members.single { it.device != room.deviceId }
-                            control.command("HANDOFF", first, target.device)
-                            awaitSpeaking(control, room, checkNotNull(first.turn).token.version)
-                            var stopped: RoomSnapshot
-                            try {
-                                tests.uiAutomation.executeShellCommand("input keyevent KEYCODE_SLEEP").close()
-                                stopped = await(control, "parada após bloquear a tela") { it.state == "ACTIVE" && it.turn == null }
-                                assertFalse(MicrophoneService.isCapturing.value)
-                            } finally {
-                                tests.uiAutomation.executeShellCommand("input keyevent KEYCODE_WAKEUP").close()
-                                tests.uiAutomation.executeShellCommand("wm dismiss-keyguard").close()
-                            }
-                            delay(400)
-                            assertEquals(stopped, control.snapshot.value)
-                            control.command("END", stopped)
-                        } else {
-                            val current = awaitSpeaking(control, room, -1)
-                            control.command("RELEASE_TURN", current)
-                        }
-                        await(control, "dreno após finalização") { it.state == "FINALIZING" && it.turn == null }
-                        assertFalse(MicrophoneService.isCapturing.value)
-                    } finally {
-                        transport.cancelAndJoin()
+            val audio = AudioSpool()
+            arm()
+            if (room.role == "COORDINATOR") {
+                withSession(client, room, audio) { control ->
+                    val initial = await(control, "dois microfones habilitados") {
+                        it.members.count { member -> member.available } == 2
                     }
+                    control.command("START", initial)
+                    val first = awaitSpeaking(control, room, -1)
+                    val target = first.members.single { it.device != room.deviceId }
+                    delay(790)
+                    control.command("HANDOFF", checkNotNull(control.snapshot.value), target.device)
+                    await(control, "primeiro turno do participante") { it.turn?.device == target.device }
+                    val recovered = await(control, "participante reconectado sem turno") {
+                        it.state == "ACTIVE" && it.turn == null && it.members.any { m -> m.device == target.device && m.available }
+                    }
+                    control.command("HANDOFF", recovered, target.device)
+                    awaitSpeaking(control, room, checkNotNull(first.turn).token.version)
+                    delay(720)
+                    val stopped = try {
+                        tests.uiAutomation.executeShellCommand("input keyevent KEYCODE_SLEEP").close()
+                        await(control, "parada após bloquear a tela") { it.state == "ACTIVE" && it.turn == null }.also {
+                            assertFalse(MicrophoneService.isCapturing.value)
+                        }
+                    } finally {
+                        tests.uiAutomation.executeShellCommand("input keyevent KEYCODE_WAKEUP").close()
+                        tests.uiAutomation.executeShellCommand("wm dismiss-keyguard").close()
+                    }
+                    delay(400)
+                    assertEquals(stopped, control.snapshot.value)
+                    control.command("END", stopped)
+                    awaitFinalizing(control)
+                }
+            } else {
+                val interrupted = withSession(client, room, audio) { control ->
+                    val turn = checkNotNull(awaitSpeaking(control, room, -1).turn).token
+                    delay(780)
+                    turn
+                }
+                assertFalse(MicrophoneService.isCapturing.value)
+                arm()
+                withSession(client, room, audio) { control ->
+                    val second = awaitSpeaking(control, room, interrupted.version)
+                    delay(790)
+                    control.command("RELEASE_TURN", checkNotNull(control.snapshot.value).also {
+                        assertEquals(second.turn, it.turn)
+                    })
+                    awaitFinalizing(control)
                 }
             }
         }
+    }
+
+    private suspend fun <T> withSession(
+        client: IngressClient, room: JoinedRoom, audio: AudioSpool, block: suspend (RoomSession) -> T,
+    ): T = client.connect(room).use { connection ->
+        val control = RoomSession(room, connection, audio)
+        coroutineScope {
+            val transport = launch { control.run() }
+            try {
+                block(control)
+            } finally {
+                transport.cancelAndJoin()
+            }
+        }
+    }
+
+    private suspend fun awaitFinalizing(control: RoomSession) {
+        await(control, "dreno após finalização") { it.state == "FINALIZING" && it.turn == null }
+        assertFalse(MicrophoneService.isCapturing.value)
+        delay(500)
     }
 
     private suspend fun awaitSpeaking(control: RoomSession, room: JoinedRoom, after: Long) =

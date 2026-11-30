@@ -28,13 +28,13 @@ def publisher(channel):
     channel.confirm_delivery()
 
     def publish(exchange: str, routing_key: str, body: bytes, message_id: str, *,
-                critical: bool = True, content_type: str = "application/json"):
+                critical: bool = True, content_type: str = "application/json", headers: dict | None = None):
         channel.basic_publish(
             exchange=exchange,
             routing_key=routing_key,
             body=body,
             properties=pika.BasicProperties(
-                delivery_mode=2 if critical else 1, message_id=message_id, content_type=content_type,
+                delivery_mode=2 if critical else 1, message_id=message_id, content_type=content_type, headers=headers,
             ),
             mandatory=True,
         )

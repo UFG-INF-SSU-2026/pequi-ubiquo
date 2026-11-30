@@ -12,6 +12,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, ExitStack
 from datetime import datetime, timezone
+from hashlib import sha256
 from http.client import HTTPSConnection
 from pathlib import Path
 from queue import Queue
@@ -182,7 +183,7 @@ class IngressTransportTests(PostgresFixture):
 
     @unittest.skipUnless(os.environ.get("TOWER_ANDROID_TEST_SERIAL") and os.environ.get("TOWER_ANDROID_TEST_PEER"),
                          "TA07 requer dois Androids de teste")
-    def test_two_androids_transfer_release_and_finalize_using_real_capture(self):
+    def test_two_androids_transfer_resume_transport_and_deliver_real_pcm_to_stt_queue(self):
         self.exercise_android_pair(meeting=True)
 
     def exercise_android_pair(self, meeting=False):
@@ -296,3 +297,40 @@ class IngressTransportTests(PostgresFixture):
                     ).fetchall()
                 raise AssertionError(f"Transições observadas antes da falha: {trace}") from failure
             self.assertEqual(control.snapshot(room["room_id"])["state"], "FINALIZING")
+            with control._connect() as db:
+                rows = db.execute(
+                    """SELECT t.turn_id, f.chunk_seq, f.sample_offset, f.byte_size, f.sha256, f.pcm,
+                              t.cut_seq, t.durable_through
+                       FROM audio_frames f JOIN speaking_turns t USING (turn_id) WHERE t.room_id=%s
+                       ORDER BY t.token_version,f.chunk_seq""", (room["room_id"],),
+                ).fetchall()
+                replayed = db.execute(
+                    """SELECT t.token_version FROM capture_gaps g JOIN speaking_turns t USING (turn_id)
+                       WHERE t.room_id=%s AND g.disposition='RECOVERED'""", (room["room_id"],),
+                ).fetchall()
+            frames = {(turn, seq): (size, digest, pcm) for turn, seq, _, size, digest, pcm, _, _ in rows}
+            self.assertEqual(len({turn for turn, *_ in rows}), 4)
+            self.assertIn((2,), replayed)  # The disconnected participant replays the sealed tail on a new connection.
+            self.assertTrue(any(size < 16000 for _, _, _, size, *_ in rows))
+            for turn, seq, offset, size, digest, pcm, cut, through in rows:
+                self.assertEqual(offset, seq * 8000)
+                self.assertLessEqual(seq, cut)
+                self.assertEqual(through, cut)
+                self.assertEqual((size, digest), (len(pcm), sha256(pcm).hexdigest()))
+            key = ec.generate_private_key(ec.SECP256R1())
+            cert = self.authority.issue("tower-svc-stt", key.public_key(), datetime.now(timezone.utc))
+            credential = self.write_credential("ta08-stt", cert, key)
+            stt = resources.enter_context(open_connection("127.0.0.1", self.broker_port,
+                                                          room["vhost"], self.ca, credential))
+            channel = stt.channel()
+            while True:
+                method, properties, body = channel.basic_get("q.audio.chunks", auto_ack=False)
+                if method is None:
+                    break
+                self.assertEqual(properties.content_type, "application/octet-stream")
+                headers = properties.headers
+                self.assertEqual(properties.message_id, headers["message_id"])
+                self.assertEqual(frames.pop((headers["turn_id"], headers["chunk_seq"])),
+                                 (len(body), headers["sha256"], body))
+                channel.basic_ack(method.delivery_tag)
+            self.assertEqual(frames, {})

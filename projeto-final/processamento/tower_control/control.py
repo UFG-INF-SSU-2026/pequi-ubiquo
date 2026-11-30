@@ -5,6 +5,8 @@ import psycopg
 from psycopg.rows import dict_row
 from tower_persistence.store import RoomTransaction
 
+from . import audio
+
 
 LEASE_MS = 6000
 PRESENCE_MAX_AGE = timedelta(seconds=5)
@@ -59,16 +61,33 @@ class RoomControl:
                            status=result, current_room_version=session.room["room_version"])
             if message.get("action") == "GET_STATE" or result != "ACCEPTED":
                 session.notify(device, "ROOM_STATE", snapshot=session.snapshot())
+            if message.get("action") == "GET_STATE":
+                for (turn_id,) in tx.conn.execute(
+                    """SELECT turn_id FROM speaking_turns
+                       WHERE room_id=%s AND device_id=%s AND cut_seq IS NOT NULL
+                       ORDER BY token_version DESC LIMIT 16""", (room_id, device),
+                ):
+                    audio.turn_receipt(session, turn_id)
             return result
 
         accepted, result = self.store.apply_once(room_id, f"turn:{room_id}:{device}", identifier, apply)
         return result if accepted else "DUPLICATE"
+
+    def receive_audio(self, room_id, device, headers, pcm):
+        parsed = audio.parse_headers(room_id, device, headers, pcm)
+        if parsed is None:
+            return "INVALID"
+        with self._connect() as conn:
+            conn.execute("SELECT 1 FROM rooms WHERE room_id=%s FOR UPDATE", (room_id,))
+            state = RoomState(conn, room_id, self.clock(), RoomTransaction(conn, room_id))
+            return audio.admit(state, device, parsed, pcm)
 
     def tick(self, room_id):
         """Expired leases trigger a revocation. They never authorize a replacement."""
         with self._connect() as conn:
             conn.execute("SELECT 1 FROM rooms WHERE room_id=%s FOR UPDATE", (room_id,))
             state = RoomState(conn, room_id, self.clock(), RoomTransaction(conn, room_id))
+            audio.expire_replays(state)
             if (state.turn and state.turn["phase"] in {"CURRENT", "OFFERED"}
                     and state.turn["lease_deadline"] <= state.now):
                 state.begin_revoke(None)
@@ -189,8 +208,11 @@ class RoomState:
             if not self.eligible(device):
                 return "TARGET_UNAVAILABLE"
             if action == "RESUME" and self.conn.execute(
-                """SELECT 1 FROM capture_gaps g JOIN speaking_turns t USING (turn_id)
-                   WHERE t.room_id=%s AND g.disposition='PENDING' LIMIT 1""", (self.room_id,),
+                """SELECT 1 FROM speaking_turns t WHERE t.room_id=%s AND
+                     (t.capture_tail_unknown OR EXISTS (
+                       SELECT 1 FROM capture_gaps g WHERE g.turn_id=t.turn_id
+                         AND g.disposition IN ('PENDING','IRRECOVERABLE')
+                     )) LIMIT 1""", (self.room_id,),
             ).fetchone():
                 return "REJECTED"
             self.grant(device, "ACTIVE")
@@ -248,34 +270,37 @@ class RoomState:
             turn["phase"] = "CURRENT"
             self.transition(turn_id=turn["turn_id"])
         elif ack == "ACK_REVOKED" and turn["phase"] == "REVOKING" and correlation == turn["revoke_message_id"]:
-            if not self.finish_revoke(message.get("last_attempted_chunk_seq", -1)):
+            attempted = message.get("last_attempted_chunk_seq", -1)
+            if not self.finish_revoke(attempted, message.get("last_produced_chunk_seq", attempted),
+                                      message.get("capture_history_available", True)):
                 return "REJECTED"
         else:
             return "REJECTED"
         self.broadcast()
         return "ACCEPTED"
 
-    def finish_revoke(self, attempted):
+    def finish_revoke(self, attempted, produced, history):
         turn = self.turn
+        if (not audio.sequence(attempted, -1) or not audio.sequence(produced, -1)
+                or produced < attempted or type(history) is not bool):
+            return False
         seq = [row[0] for row in self.conn.execute(
             "SELECT chunk_seq FROM audio_frames WHERE turn_id=%s ORDER BY chunk_seq", (turn["turn_id"],),
         )]
-        if type(attempted) is not int or not -1 <= attempted <= 2**63 - 1:
-            return False
-        cut = max(attempted, seq[-1] if seq else -1)
+        cut = max(produced, turn["last_reported_seq"], seq[-1] if seq else -1)
         through, missing = durable_receipt(seq, cut)
         self.conn.execute(
-            "UPDATE speaking_turns SET phase=%s, cut_seq=%s, durable_through=%s WHERE turn_id=%s",
-            ("CLOSED" if cut < 0 else "DRAINING", cut, through, turn["turn_id"]),
+            """UPDATE speaking_turns SET phase=%s, cut_seq=%s, durable_through=%s, last_attempted_seq=%s,
+                      replay_until=%s, capture_tail_unknown=%s WHERE turn_id=%s""",
+            ("CLOSED" if cut < 0 and history else "DRAINING", cut, through, attempted,
+             self.now + audio.REPLAY_WINDOW if missing else None, not history, turn["turn_id"]),
         )
         for first, last in missing:
             self.conn.execute(
                 """INSERT INTO capture_gaps (turn_id, first_seq, last_seq, cause)
                    VALUES (%s,%s,%s,'REVOKE_CUT') ON CONFLICT DO NOTHING""", (turn["turn_id"], first, last),
             )
-        self.notify(turn["device_id"], "TURN_RECEIPT", turn_id=turn["turn_id"], token_version=turn["token_version"],
-                    last_attempted_chunk_seq=attempted, cut_seq=cut,
-                    last_durably_admitted_contiguous_seq=through, gaps=missing)
+        audio.turn_receipt(self, turn["turn_id"])
         self.turn = None
         target, session = self.room["pending_device_id"], self.room["pending_session_id"]
         if self.room["state"] == "ACTIVE" and self.eligible(target) and self.members[target]["session_id"] == session:
@@ -311,8 +336,13 @@ class RoomState:
                             turn_id=turn["turn_id"], token_version=turn["token_version"])
             if (turn["phase"] == "CURRENT" and message.get("turn_id") == turn["turn_id"]
                     and message.get("token_version") == turn["token_version"]):
-                self.conn.execute("UPDATE speaking_turns SET lease_deadline=%s WHERE turn_id=%s",
-                                  (self.now + timedelta(milliseconds=LEASE_MS), turn["turn_id"]))
+                reported = message.get("last_produced_chunk_seq", -1)
+                if not audio.sequence(reported, -1):
+                    reported = -1
+                self.conn.execute(
+                    """UPDATE speaking_turns SET lease_deadline=%s, last_reported_seq=GREATEST(last_reported_seq,%s)
+                       WHERE turn_id=%s""", (self.now + timedelta(milliseconds=LEASE_MS), reported, turn["turn_id"]),
+                )
                 self.notify(device, "RENEW_TOKEN", turn_id=turn["turn_id"], token_version=turn["token_version"],
                             lease_duration_ms=LEASE_MS, correlation_id=nonce, session_id=session)
         if changed or availability_changed:

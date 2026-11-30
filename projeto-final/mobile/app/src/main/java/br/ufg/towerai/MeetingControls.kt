@@ -32,9 +32,9 @@ import com.rabbitmq.client.Connection
 import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun MeetingPanel(room: JoinedRoom, connection: Connection) {
+internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: AudioSpool) {
     val context = LocalContext.current
-    val client = remember(connection) { RoomSession(room, connection) }
+    val client = remember(connection) { RoomSession(room, connection, audio) }
     val snapshot by client.snapshot.collectAsState()
     val feedback by client.feedback.collectAsState()
     val available by MicrophoneService.isAvailable.collectAsState()

@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Concluído |
 | Área | mobile, broker e processamento |
 | Depende de | [TF-06](TF-06-controle-de-turno.md), [TF-07](TF-07-controles-android.md) |
 | Rastreabilidade | RF03, RF04, RF10, RF11, RF13, RF17, RNF03, RNF04, RNF07, RNF08, RNF16 |
@@ -33,4 +33,15 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+Implementado sobre `ccf6ba3` na bancada Windows x64, com PostgreSQL 18.7 e RabbitMQ 4.4.1 em contêineres, Gradle 9.2.1, SDK 36 e dois AVDs Android 15/API 35. O Codex implementou o buffer, a admissão e a recuperação, atualizou o contrato local e conferiu o fluxo com testes automatizados.
+
+| Controle | Resultado |
+| --- | --- |
+| Requisitos exercitados | RF03, RF04, RF10, RF11, RF13, RF17, RNF03, RNF04, RNF07, RNF08 e RNF16 na fronteira de captura e entrega ao STT. A evidência cobre parte de AC05 e AC09. |
+| Q0 inicial | Acervo íntegro com 33 documentos, 272 links locais e 16 tickets. |
+| Q0 final | Acervo íntegro com o estado do TF-08 atualizado na ficha e no índice. |
+| TA08 · Q1 | O buffer Android conservou o PCM em little-endian, respeitou o limite e tratou o frame curto. Após reconectar, só ofereceu os frames ainda presentes e solicitados pelo corte. |
+| TA08 · Q3 PostgreSQL | PCM sintético verificou hash, offset, formato, sessão, reordenação, corte, duplicata, bytes divergentes e perdas irrecuperáveis. A falha após gravar o PCM e antes de publicar ao STT preservou tanto o conteúdo quanto o ID da outbox na nova tentativa. |
+| TA08 · Q3 e Q4 | Dois APKs capturaram PCM, trocaram a palavra, reconectaram um titular e recuperaram o frame curto do turno interrompido. O consumidor de teste autenticado como STT conferiu os mesmos bytes e hashes persistidos nos quatro turnos. O teste integrado também protege a leitura dos inteiros AMQP de 64 bits enviados pelo APK. |
+
+O limite inicial é de 32 frames pendentes em RAM e 30 s para recuperar lacunas após o corte. Perda do estado local registra a cauda do turno como desconhecida. TF-14 mede a capacidade e o prazo de recuperação na LAN. TF-09 implementa a transcrição. TF-15 realiza o ensaio físico com quatro Androids e a saída para a internet desligada. [Comandos e resultados](../testes-e-evidencias.md#verificação-do-tf-08) · [Teste de admissão](../../processamento/tests/test_audio_admission.py) · [Teste integrado](../../processamento/tests/test_ingress_transport.py) · [Índice de tickets](README.md)

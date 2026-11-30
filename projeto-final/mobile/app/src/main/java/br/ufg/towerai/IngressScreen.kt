@@ -105,6 +105,7 @@ internal fun IngressScreen(profile: Profile, acknowledged: Boolean) {
     Text("Acesso à sala", style = MaterialTheme.typography.titleLarge)
     val currentRoom = joined
     if (currentRoom != null) {
+        val audio = remember(currentRoom) { AudioSpool() }
         Text(if (currentRoom.role == "COORDINATOR") "Coordenador" else "Participante")
         Text("Sala ${currentRoom.roomId}")
         currentRoom.joinKey?.let { Text("Chave de ingresso $it") }
@@ -117,7 +118,7 @@ internal fun IngressScreen(profile: Profile, acknowledged: Boolean) {
                 connection = withContext(Dispatchers.IO) { client.connect(currentRoom) }
             } },
         ) { Text("Conectar ao RabbitMQ") }
-        connection?.takeIf { it.isOpen }?.let { MeetingPanel(currentRoom, it) }
+        connection?.takeIf { it.isOpen }?.let { MeetingPanel(currentRoom, it, audio) }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         return
     }
