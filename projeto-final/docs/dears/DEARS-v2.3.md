@@ -186,8 +186,8 @@ A latência de transporte é apenas uma parcela do tempo total: captura + broker
 - START/RESUME: validar presença do coordenador e emitir GRANT\_TOKEN em novo turno; demais entram em MODE\_PASSIVE\_SENSING.
 - Handoff: serializar solicitações concorrentes, enviar REVOKE\_TOKEN ao titular, aguardar ACK\_REVOKED com último frame publicado/confirmado. O titular para captura ativa e passa a passivo.
 - Fixar corte de sequência e nova versão em transação. GRANT\_TOKEN ao destinatário disponível; ACK\_ACTIVE automático confirma captura efetivamente pronta e concessão válida. APK sinaliza autorização de fala somente após essa condição, sem exigir botão de aceitação humana. Se ativação falhar, não emitir ACK nem alerta de prontidão; recuperar conforme protocolo. Ver UC05 e seção 15.3.
-- Na ausência de ACK, invalidar o token antigo no backend; manter bloqueio até expiração segura do lease ou reconciliação. A nova concessão não depende da ordem entre filas. Rejeitar frames antigos fora do corte de dreno autorizado.
-- Heartbeat 2 s e lease 6 s são valores iniciais propostos. Renovação vinculada ao turno; dispositivo para captura ao perder conexão/validade. Para impedir concessão sobreposta mesmo com mensagens atrasadas, o lease deve ser ancorado em solicitação de renovação no relógio monotônico local, com margem para deriva; mensagens expiradas ou de versões antigas não renovam autorização. Se não houver limite de tempo confiável, aguardar confirmação ou bloquear a transferência.
+- Na ausência de ACK, invalidar a concessão para novos eventos ativos no backend e manter bloqueada a próxima concessão até confirmação de parada ou reconciliação segura. Expirar o lease aciona a revogação. Um lease expirado por si só mantém o bloqueio.
+- A bancada utiliza heartbeat de 2 s e lease de 6 s. O APK ancora o prazo no relógio monotônico ao enviar o heartbeat e confere o nonce e a sessão no GRANT ou RENEW. Um retorno atrasado de outra sessão preserva o microfone parado. O APK para a captura ao perder conexão ou atingir o limite.
 - Destinatário indisponível. Revalidar antes de revogar. Se a indisponibilidade surgir após a revogação, manter a sala sem um novo titular até uma decisão autorizada. Na devolução voluntária, o único destino automático é o coordenador elegível.
 
 O backend garante admissões autorizadas, não controle físico de microfones de dispositivos comprometidos. Captura fora do aplicativo não é governável pelo token.
@@ -353,7 +353,7 @@ Ações START, PAUSE, RESUME, END, HANDOFF, RECLAIM\_TOKEN, RELEASE\_TURN e GET\
 }
 ```
 
-Outros comandos: REVOKE\_TOKEN, RENEW\_TOKEN, MODE\_PASSIVE\_SENSING, MODE\_OFF, ROOM\_STATE. ACK\_ACTIVE/ACK\_REVOKED correlacionados a mensagem, turno e versão; ACK\_REVOKED informa último chunk\_seq publicado/confirmado ou ausência de frames. Renovação usa nonce/correlation\_id da solicitação, sem incrementar versão.
+Outros comandos incluem REVOKE\_TOKEN, RENEW\_TOKEN, MODE\_PASSIVE\_SENSING, MODE\_OFF, ROOM\_STATE e TURN\_RECEIPT. ACK\_ACTIVE confirma prontidão da captação e ACK\_REVOKED confirma parada, vinculados ao turno, versão e correlação. A revogação informa o último frame tentado ou `-1`. O recibo do processamento usa a maior sequência contígua persistida, o corte e os intervalos de lacuna. A renovação usa o nonce e a identidade da sessão do heartbeat, preservando a versão da concessão.
 
 **Transcrição:**
 
@@ -811,7 +811,7 @@ Proposta de formalização. Manter OpenAPI para ingresso HTTPS e AsyncAPI com JS
 ### 16.4 Sequências excepcionais e invariantes
 
 1. **Revogação confirmada.** Orquestrador envia REVOKE\_TOKEN. APK para captura ativa e reporta último índice produzido/tentado e maior sequência com recibo de admissão. Orquestrador fixa o corte e a nova versão em transação. Pode iniciar próximo turno após confirmar o encerramento ativo, enquanto o turno anterior reconcilia lacunas dentro do corte.
-2. **Revogação sem ACK ou concessão atrasada.** Orquestrador invalida a admissão antiga e aguarda confirmação ou expiração conservadora antes de conceder. Proposta de prazo monotônico ancorado em solicitação recente do APK para concessão e renovação. Versões anteriores não reabrem a captura. Sem limite confiável, manter intervalo sem titular e reconciliar.
+2. **Revogação sem ACK ou concessão atrasada.** Orquestrador invalida a concessão para novas operações ativas e espera confirmação de parada ou reconciliação segura. O prazo monotônico é ancorado no heartbeat local do APK. A expiração mantém a próxima concessão bloqueada, e versões ou sessões anteriores preservam a captura parada.
 3. **PAUSE ou END durante transferência.** Serializar pela sala. O estado de encerramento ou de pausa bloqueia novas concessões. Respostas tardias só conciliam o turno correspondente. O novo titular depende de estado ACTIVE, versão atual e disponibilidade do destino no momento da concessão.
 
 Se uma ação de tela, voz ou devolução usar a versão anterior enquanto outra transição já começou, devolver conflito de estado. Um encerramento voluntário confirmado com coordenador indisponível deixa a sala ativa sem titular até nova ação autorizada.

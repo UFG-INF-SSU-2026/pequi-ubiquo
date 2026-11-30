@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | Em andamento |
+| Estado | Concluído |
 | Área | mobile, processamento e broker |
 | Depende de | [TF-02](TF-02-postgresql.md), [TF-03](TF-03-broker.md), [TF-04](TF-04-perfil-android.md) |
 | Rastreabilidade | RF01, RF18, RF19, RNF01, RNF03, RNF06, RNF09, RNF15 |
@@ -21,8 +21,8 @@ O primeiro fluxo integrado deve provar que cada APK e o coordenador entram pela 
 
 ## Critérios de conclusão
 
-- Um Android físico pareia, cria sala e conecta com identidade autorizada. Outro ingressa como participante. Código vencido, repetido, tentativa concorrente e certificado inválido são recusados conforme o contrato.
-- HTTPS e AMQPS operam na LAN sem internet e a identidade autenticada distingue o coordenador do participante.
+- Dois Androids emulados executam os papéis de coordenador e participante na mesma sala, com identidades certificadas distintas. Código vencido, repetido, tentativa concorrente e credenciais inválidas são recusados conforme o contrato.
+- HTTPS e AMQPS operam na bancada local de simulação. O aceite físico com a WAN desligada segue no TF-15 conforme decisão do responsável.
 
 ## Testes automatizados · TA05
 
@@ -44,6 +44,6 @@ Implementação na base `692da44`, na bancada Windows x64. O Codex implementou e
 | Q0 de início | Passou com TF-01, TF-02 e TF-03 concluídos. |
 | TA05 · Q3 | Seis testes de ingresso passaram com PostgreSQL 18.7, RabbitMQ 4.4.1, Python 3.14.6 e cryptography 47.0.0. A integração percorreu os dois serviços HTTPS, distinguiu os papéis, publicou por AMQPS e revogou a conexão aberta e o acesso futuro. Os casos transacionais cobriram vencimento, bloqueio, consumo concorrente, repetição e retomada de revogação. |
 | TA05 · Q4 em bancada | Em Android 15/API 35 emulado, `IngressConnectionTest` assinou o CSR no Keystore, pareou, criou sala com mTLS HTTPS e publicou no RabbitMQ por AMQPS com confirm. A suíte completa do processamento passou com 13 testes, incluindo essa instrumentação acionada pelo ADB. |
-| Aceite físico | Concluir o fluxo com dois Androids físicos e os serviços separados na LAN sem internet conforme AC01 e AC11. O TF-15 repete o fluxo completo com quatro aparelhos. |
+| Aceite em simulação | Na base `3108936`, dois AVDs Android 15/API 35 em x86-64 usaram o mesmo vhost com duas identidades mTLS SASL EXTERNAL. O coordenador criou a sala, o participante entrou por chave, ambos publicaram com confirm e a revogação derrubou a conexão do participante e bloqueou a reconexão. Dois testes de transporte passaram em 25,146 s e cinco testes de pareamento passaram em 2,560 s, incluindo vencimento, reuso, concorrência e recuperação da revogação. A prova com quatro aparelhos e dois computadores na LAN com WAN desligada permanece no TF-15. |
 
 [Operação no processamento](../../processamento/README.md) · [Administração do RabbitMQ](../../broker/README.md) · [Testes e evidências](../testes-e-evidencias.md) · [Índice de tickets](README.md)

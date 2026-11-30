@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Concluído |
 | Área | processamento |
 | Depende de | [TF-02](TF-02-postgresql.md), [TF-05](TF-05-ingresso-certificado.md) |
 | Rastreabilidade | RF02, RF03, RF04, RF07, RF09, RF10, RF11, RF17, RF21, RNF06, RNF07, RNF08, RNF12, RNF16 |
@@ -22,7 +22,7 @@ Uma autoridade serializada precisa proteger o turno antes de aceitar voz e áudi
 ## Critérios de conclusão
 
 - Testes de domínio demonstram no máximo uma concessão vigente, autorização por papel, resposta a ação obsoleta, reentrega idempotente e pausa que preserva texto. A reprovação de alvo antes da revogação preserva o turno atual.
-- Com adaptador de controle, verificar revogação, ACK, sequência de nova concessão e bloqueio quando a expiração segura não pode ser confirmada.
+- Com adaptador de controle, verificar revogação, ACK, sequência de nova concessão e bloqueio até parada confirmada ou reconciliação segura, inclusive quando o lease expirar.
 
 ## Testes automatizados · TA06
 
@@ -34,4 +34,14 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+Em 29/11/2026, o responsável aprovou bloquear novas concessões até ACK ou reconciliação segura. O recibo durável representa a maior sequência contígua persistida; o último frame tentado e as lacunas são registrados separadamente.
+
+Execução sobre `3108936`, em Windows x64 com PostgreSQL 18.7 e RabbitMQ 4.4.1 descartáveis. O Codex implementou o controle transacional, o adaptador AMQP e os testes.
+
+| Controle | Resultado |
+| --- | --- |
+| Requisitos exercitados | O controle aplica RF02–RF04, RF07, RF09–RF11, RF17 e RF21 e preserva exclusão mútua e estado recuperável. TA06 exercita AC02, AC03 e AC09. |
+| TA06 · Q1 e Q3 | Cinco casos com relógio controlado confirmaram autorização por papel, concorrência, rejeição de versão obsoleta, reentrega, preservação de texto, revalidação de destino, ACK correlacionado, bloqueio após expiração e recibo com lacunas. |
+| Adaptador de controle | Dois APKs participaram de START, HANDOFF, RELEASE_TURN e END via AMQPS, inbox/outbox e PostgreSQL. O coordenador retomou a fala com versão maior. Bloquear a tela encerrou o turno sem conceder outro no desbloqueio. |
+
+[Teste de persistência e concorrência](../../processamento/tests/test_turn_control.py) · [Teste AMQPS com Android](../../processamento/tests/test_ingress_transport.py) · [Índice de tickets](README.md)

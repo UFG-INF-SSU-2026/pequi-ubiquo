@@ -1,0 +1,320 @@
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import psycopg
+from psycopg.rows import dict_row
+from tower_persistence.store import RoomTransaction
+
+
+LEASE_MS = 6000
+PRESENCE_MAX_AGE = timedelta(seconds=5)
+ADMIN_ACTIONS = {"START", "PAUSE", "RESUME", "END", "RECLAIM_TOKEN"}
+ROUTES = {"room.command", "device.ack", "device.heartbeat"}
+
+
+def durable_receipt(sequences, last_attempted):
+    """Return the durable contiguous prefix and the missing ranges through the cut."""
+    next_expected = 0
+    missing = []
+    for sequence in sequences:
+        if sequence > next_expected:
+            missing.append((next_expected, sequence - 1))
+        next_expected = sequence + 1
+    if next_expected <= last_attempted:
+        missing.append((next_expected, last_attempted))
+    return missing[0][0] - 1 if missing else last_attempted, missing
+
+
+class RoomControl:
+    def __init__(self, store, clock=lambda: datetime.now(timezone.utc)):
+        self.store = store
+        self.clock = clock
+
+    def _connect(self):
+        return psycopg.connect(self.store.dsn)
+
+    def snapshot(self, room_id):
+        with self._connect() as conn:
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            return RoomState(conn, room_id, self.clock()).snapshot()
+
+    def receive(self, room_id, device, route, message):
+        identifier = message.get("message_id")
+        identity = message.get("actor_id", device) if route == "room.command" else message.get("device_id", device)
+        if (route not in ROUTES or not isinstance(identifier, str) or not 1 <= len(identifier) <= 128
+                or message.get("schema_version") != 2 or message.get("room_id") != room_id or identity != device):
+            return "INVALID"
+
+        def apply(tx):
+            session = RoomState(tx.conn, room_id, self.clock(), tx)
+            actor = session.members.get(device)
+            if actor is None:
+                return "REJECTED"
+            if route == "device.heartbeat":
+                return session.heartbeat(device, message)
+            if route == "device.ack":
+                return session.acknowledge(device, message)
+            result = session.command(device, message)
+            session.notify(device, "room.command.result", correlation_id=identifier,
+                           status=result, current_room_version=session.room["room_version"])
+            if message.get("action") == "GET_STATE" or result != "ACCEPTED":
+                session.notify(device, "ROOM_STATE", snapshot=session.snapshot())
+            return result
+
+        accepted, result = self.store.apply_once(room_id, f"turn:{room_id}:{device}", identifier, apply)
+        return result if accepted else "DUPLICATE"
+
+    def tick(self, room_id):
+        """Expired leases trigger a revocation. They never authorize a replacement."""
+        with self._connect() as conn:
+            conn.execute("SELECT 1 FROM rooms WHERE room_id=%s FOR UPDATE", (room_id,))
+            state = RoomState(conn, room_id, self.clock(), RoomTransaction(conn, room_id))
+            if (state.turn and state.turn["phase"] in {"CURRENT", "OFFERED"}
+                    and state.turn["lease_deadline"] <= state.now):
+                state.begin_revoke(None)
+                state.broadcast()
+
+    def recover(self, room_id):
+        def apply(tx):
+            state = RoomState(tx.conn, room_id, self.clock(), tx)
+            if state.room["state"] in {"ACTIVE", "RECOVERING"}:
+                state.begin_revoke(None, "RECOVERING" if state.turn else "PAUSED", repeat=True)
+                state.broadcast()
+        self.store.apply_once(room_id, "turn:recovery", uuid4().hex, apply)
+
+
+class RoomState:
+    def __init__(self, conn, room_id, now, tx=None):
+        self.conn = conn
+        self.room_id = room_id
+        self.now = now
+        self.tx = tx
+        with conn.cursor(row_factory=dict_row) as cursor:
+            self.room = cursor.execute("SELECT * FROM rooms WHERE room_id=%s", (room_id,)).fetchone()
+            self.turn = cursor.execute("SELECT * FROM speaking_turns WHERE turn_id=%s",
+                                       (self.room["current_turn_id"],)).fetchone()
+            people = cursor.execute(
+                """SELECT d.device_id, p.full_name, p.participant_id, pr.session_id, pr.nonce, pr.available, pr.seen_at
+                   FROM devices d JOIN participants p USING (room_id, participant_id)
+                   LEFT JOIN room_presence pr USING (room_id, device_id)
+                   LEFT JOIN ingress_enrollments e USING (room_id, device_id)
+                   WHERE d.room_id=%s AND d.revoked_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > %s)
+                   ORDER BY p.full_name, d.device_id""", (room_id, now),
+            ).fetchall()
+        self.members = {person["device_id"]: person for person in people}
+
+    def is_coordinator(self, device):
+        return self.members[device]["participant_id"] == self.room["coordinator_participant_id"]
+
+    def eligible(self, device):
+        member = self.members.get(device)
+        return bool(member and member["available"] and member["seen_at"] >= self.now - PRESENCE_MAX_AGE)
+
+    def snapshot(self):
+        names = ("device_id", "turn_id", "phase", "token_version", "grant_message_id", "revoke_message_id")
+        return {
+            "room_version": self.room["room_version"], "state": self.room["state"],
+            "turn": {name: self.turn[name] for name in names} if self.turn else None,
+            "members": [{"device_id": key, "name": member["full_name"], "available": self.eligible(key),
+                         "role": "COORDINATOR" if self.is_coordinator(key) else "PARTICIPANT"}
+                        for key, member in self.members.items()],
+        }
+
+    def transition(self, state=None, turn_id=None, pending=None):
+        state = state or self.room["state"]
+        version = self.tx.transition(self.room["room_version"], state, turn_id)
+        pending_session = self.members[pending]["session_id"] if pending else None
+        self.conn.execute("UPDATE rooms SET pending_device_id=%s, pending_session_id=%s WHERE room_id=%s",
+                          (pending, pending_session, self.room_id))
+        self.room.update(state=state, room_version=version, current_turn_id=turn_id,
+                         pending_device_id=pending, pending_session_id=pending_session)
+
+    def notify(self, device, command, event_id=None, **fields):
+        event_id = event_id or uuid4().hex
+        route = f"room.{self.room_id}.device.{device}"
+        data = {"schema_version": 2, "message_id": event_id, "room_id": self.room_id,
+                "timestamp_utc": self.now.isoformat(), "room_version": self.room["room_version"],
+                "device_id": device, "command": command, **fields}
+        self.tx.enqueue(event_id, "tower.control.ex", route, data)
+
+    def broadcast(self):
+        view = self.snapshot()
+        for device in self.members:
+            self.notify(device, "ROOM_STATE", snapshot=view)
+
+    def grant(self, device, state=None):
+        turn_id, grant_id = uuid4().hex, uuid4().hex
+        token = self.conn.execute(
+            "SELECT COALESCE(max(token_version),0)+1 FROM speaking_turns WHERE room_id=%s", (self.room_id,),
+        ).fetchone()[0]
+        deadline = self.now + timedelta(milliseconds=LEASE_MS)
+        self.tx.create_turn(turn_id, device, token, deadline, "OFFERED")
+        member = self.members[device]
+        self.conn.execute("UPDATE speaking_turns SET session_id=%s, grant_message_id=%s WHERE turn_id=%s",
+                          (member["session_id"], grant_id, turn_id))
+        self.turn = dict(turn_id=turn_id, device_id=device, token_version=token, phase="OFFERED",
+                         session_id=member["session_id"], grant_message_id=grant_id,
+                         revoke_message_id=None, lease_deadline=deadline)
+        self.transition(state, turn_id)
+        self.notify(device, "GRANT_TOKEN", grant_id, turn_id=turn_id, token_version=token,
+                    lease_duration_ms=LEASE_MS, correlation_id=member["nonce"], session_id=member["session_id"])
+
+    def begin_revoke(self, target, state=None, repeat=False):
+        turn = self.turn
+        if not turn:
+            self.transition(state)
+            return
+        initial = turn["phase"] != "REVOKING"
+        if initial:
+            turn.update(phase="REVOKING", revoke_message_id=uuid4().hex)
+            self.conn.execute("UPDATE speaking_turns SET phase='REVOKING', revoke_message_id=%s WHERE turn_id=%s",
+                              (turn["revoke_message_id"], turn["turn_id"]))
+        self.transition(state, turn["turn_id"], target)
+        if initial or repeat:
+            self.notify(turn["device_id"], "REVOKE_TOKEN", correlation_id=turn["revoke_message_id"],
+                        turn_id=turn["turn_id"], token_version=turn["token_version"])
+
+    def command(self, device, message):
+        action = message.get("action")
+        if action == "GET_STATE":
+            return "ACCEPTED"
+        version = message.get("expected_room_version")
+        if type(version) is not int or version != self.room["room_version"]:
+            return "STALE_STATE"
+        state, turn = self.room["state"], self.turn
+        coordinator = self.is_coordinator(device)
+        if not isinstance(action, str) or (action in ADMIN_ACTIONS and not coordinator):
+            return "REJECTED"
+        if (action, state) in {("START", "WAITING"), ("RESUME", "PAUSED")} and not turn:
+            if not self.eligible(device):
+                return "TARGET_UNAVAILABLE"
+            if action == "RESUME" and self.conn.execute(
+                """SELECT 1 FROM capture_gaps g JOIN speaking_turns t USING (turn_id)
+                   WHERE t.room_id=%s AND g.disposition='PENDING' LIMIT 1""", (self.room_id,),
+            ).fetchone():
+                return "REJECTED"
+            self.grant(device, "ACTIVE")
+        elif action == "PAUSE" and state == "ACTIVE":
+            self.begin_revoke(None, "PAUSED")
+        elif action == "END" and state in {"WAITING", "ACTIVE", "PAUSED", "RECOVERING"}:
+            self.begin_revoke(None, "FINALIZING")
+        elif action in {"HANDOFF", "RECLAIM_TOKEN", "RELEASE_TURN"} and state == "ACTIVE":
+            return self.transfer(device, coordinator, action, message)
+        else:
+            return "REJECTED"
+        self.broadcast()
+        return "ACCEPTED"
+
+    def transfer(self, device, coordinator, action, message):
+        turn = self.turn
+        if turn and turn["phase"] != "CURRENT":
+            return "STALE_STATE"
+        if action == "RELEASE_TURN" and (coordinator or "target_device_id" in message):
+            return "REJECTED"
+        if not coordinator:
+            if not turn or turn["device_id"] != device:
+                return "REJECTED"
+            if (message.get("expected_turn_id") != turn["turn_id"]
+                    or message.get("expected_token_version") != turn["token_version"]):
+                return "STALE_STATE"
+        target = device
+        if action == "HANDOFF":
+            target = message.get("target_device_id")
+        elif action == "RELEASE_TURN":
+            target = next((key for key in self.members if self.is_coordinator(key) and self.eligible(key)), None)
+        if action != "RELEASE_TURN" and (not isinstance(target, str) or not self.eligible(target)):
+            return "TARGET_UNAVAILABLE"
+        if turn and target == turn["device_id"]:
+            return "REJECTED"
+        if turn:
+            self.begin_revoke(target)
+        else:
+            self.grant(target)
+        self.broadcast()
+        return "ACCEPTED"
+
+    def acknowledge(self, device, message):
+        turn = self.turn
+        if (not turn or turn["device_id"] != device or message.get("turn_id") != turn["turn_id"]
+                or type(message.get("token_version")) is not int
+                or message.get("token_version") != turn["token_version"]):
+            return "REJECTED"
+        ack = message.get("ack")
+        correlation = message.get("correlation_id")
+        if ack == "ACK_ACTIVE" and turn["phase"] == "OFFERED" and correlation == turn["grant_message_id"]:
+            if self.room["state"] != "ACTIVE" or self.now >= turn["lease_deadline"]:
+                return "STALE_STATE"
+            self.conn.execute("UPDATE speaking_turns SET phase='CURRENT' WHERE turn_id=%s", (turn["turn_id"],))
+            turn["phase"] = "CURRENT"
+            self.transition(turn_id=turn["turn_id"])
+        elif ack == "ACK_REVOKED" and turn["phase"] == "REVOKING" and correlation == turn["revoke_message_id"]:
+            if not self.finish_revoke(message.get("last_attempted_chunk_seq", -1)):
+                return "REJECTED"
+        else:
+            return "REJECTED"
+        self.broadcast()
+        return "ACCEPTED"
+
+    def finish_revoke(self, attempted):
+        turn = self.turn
+        seq = [row[0] for row in self.conn.execute(
+            "SELECT chunk_seq FROM audio_frames WHERE turn_id=%s ORDER BY chunk_seq", (turn["turn_id"],),
+        )]
+        if type(attempted) is not int or not -1 <= attempted <= 2**63 - 1:
+            return False
+        cut = max(attempted, seq[-1] if seq else -1)
+        through, missing = durable_receipt(seq, cut)
+        self.conn.execute(
+            "UPDATE speaking_turns SET phase=%s, cut_seq=%s, durable_through=%s WHERE turn_id=%s",
+            ("CLOSED" if cut < 0 else "DRAINING", cut, through, turn["turn_id"]),
+        )
+        for first, last in missing:
+            self.conn.execute(
+                """INSERT INTO capture_gaps (turn_id, first_seq, last_seq, cause)
+                   VALUES (%s,%s,%s,'REVOKE_CUT') ON CONFLICT DO NOTHING""", (turn["turn_id"], first, last),
+            )
+        self.notify(turn["device_id"], "TURN_RECEIPT", turn_id=turn["turn_id"], token_version=turn["token_version"],
+                    last_attempted_chunk_seq=attempted, cut_seq=cut,
+                    last_durably_admitted_contiguous_seq=through, gaps=missing)
+        self.turn = None
+        target, session = self.room["pending_device_id"], self.room["pending_session_id"]
+        if self.room["state"] == "ACTIVE" and self.eligible(target) and self.members[target]["session_id"] == session:
+            self.grant(target)
+        else:
+            self.transition("PAUSED" if self.room["state"] == "RECOVERING" else None)
+        return True
+
+    def heartbeat(self, device, message):
+        session = message.get("session_id")
+        available = message.get("available")
+        if not isinstance(session, str) or not 1 <= len(session) <= 128 or type(available) is not bool:
+            return "INVALID"
+        member = self.members[device]
+        changed = session != member["session_id"]
+        availability_changed = self.eligible(device) != available
+        nonce = message["message_id"]
+        self.conn.execute(
+            """INSERT INTO room_presence (room_id,device_id,session_id,nonce,available,seen_at)
+               VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (room_id,device_id) DO UPDATE SET
+               session_id=EXCLUDED.session_id, nonce=EXCLUDED.nonce, available=EXCLUDED.available, seen_at=EXCLUDED.seen_at""",
+            (self.room_id, device, session, nonce, available, self.now),
+        )
+        member.update(session_id=session, nonce=nonce, available=available, seen_at=self.now)
+        turn = self.turn
+        if turn and turn["device_id"] == device:
+            if turn["phase"] in {"CURRENT", "OFFERED"} and (changed or not available or turn["lease_deadline"] <= self.now):
+                self.begin_revoke(None)
+                self.broadcast()
+                return "ACCEPTED"
+            if turn["phase"] == "REVOKING" and changed:
+                self.notify(device, "REVOKE_TOKEN", correlation_id=turn["revoke_message_id"],
+                            turn_id=turn["turn_id"], token_version=turn["token_version"])
+            if (turn["phase"] == "CURRENT" and message.get("turn_id") == turn["turn_id"]
+                    and message.get("token_version") == turn["token_version"]):
+                self.conn.execute("UPDATE speaking_turns SET lease_deadline=%s WHERE turn_id=%s",
+                                  (self.now + timedelta(milliseconds=LEASE_MS), turn["turn_id"]))
+                self.notify(device, "RENEW_TOKEN", turn_id=turn["turn_id"], token_version=turn["token_version"],
+                            lease_duration_ms=LEASE_MS, correlation_id=nonce, session_id=session)
+        if changed or availability_changed:
+            self.broadcast()
+        return "ACCEPTED"

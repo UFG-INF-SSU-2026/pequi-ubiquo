@@ -117,6 +117,7 @@ internal fun IngressScreen(profile: Profile, acknowledged: Boolean) {
                 connection = withContext(Dispatchers.IO) { client.connect(currentRoom) }
             } },
         ) { Text("Conectar ao RabbitMQ") }
+        connection?.takeIf { it.isOpen }?.let { MeetingPanel(currentRoom, it) }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         return
     }

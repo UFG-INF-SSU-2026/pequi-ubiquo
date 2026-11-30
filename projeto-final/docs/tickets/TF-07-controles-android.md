@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Concluído |
 | Área | mobile e processamento |
 | Depende de | [TF-04](TF-04-perfil-android.md), [TF-06](TF-06-controle-de-turno.md) |
 | Rastreabilidade | RF02, RF03, RF07, RF09, RF10, RF11, RF18, RF21, RNF02, RNF06, RNF12, RNF15 |
@@ -34,4 +34,13 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+Execução sobre `3108936`, com Gradle 9.2.1, SDK 36 e dois AVDs Android 15/API 35. O Codex implementou os controles Compose, a sessão AMQPS e o serviço de microfone em primeiro plano.
+
+| Controle | Resultado |
+| --- | --- |
+| Requisitos exercitados | A interface e a captação aplicam RF02, RF03, RF07, RF09–RF11, RF18 e RF21. TA07 prepara AC02, AC03 e AC09. |
+| TA07 · Q2 | Build offline e testes JVM passaram. O teste de lease recusou sessão incorreta, prazo vencido e versão antiga. Permitiu uma nova versão válida na devolução rápida, preservando a referência temporal original. |
+| TA07 · Q4 interface | Dois testes Compose passaram junto com a regressão de perfil. Verificaram cancelamento sem publicação, confirmação manual para destino e finalização, seletor invalidado por versão e encerramento exclusivo do participante titular. |
+| TA07 · Q4 captação | Os dois APKs usaram o AudioRecord na transferência e na devolução. Bloqueio de tela encerrou a captação sem restaurar o turno no desbloqueio. Dois testes focados confirmaram disarm após mudança para modo de comunicação e indisponibilidade após revogar a permissão pelo ADB. |
+
+A publicação de PCM segue no TF-08 e a telemetria passiva no TF-11. O comportamento nos aparelhos físicos integra o TF-15. [Teste dos controles](../../mobile/app/src/androidTest/java/br/ufg/towerai/MeetingControlsTest.kt) · [Teste do microfone](../../mobile/app/src/androidTest/java/br/ufg/towerai/MicrophoneServiceTest.kt) · [Índice de tickets](README.md)

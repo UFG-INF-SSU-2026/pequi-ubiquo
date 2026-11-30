@@ -61,9 +61,21 @@ Em 29/11/2026, Q0 passou antes e depois das mudanças. A regressão da fundaçã
 | Evidência | Resultado |
 | --- | --- |
 | TA04 | Build offline com Gradle 9.2.1, AGP 9.0.1, JDK 21.0.13 e SDK 36. Dois testes JVM e um teste instrumentado passaram. O APK e o APK de teste foram instalados em Android 15/API 35 x86-64 emulado. [Registro do perfil](tickets/TF-04-perfil-android.md) |
-| TA05 | Sete testes de ingresso passaram dentro de uma suíte de 13 testes do processamento, em 27,054 s. O APK emulado assinou o CSR no Keystore, pareou por HTTPS, autenticou a criação e publicou por AMQPS no RabbitMQ real. Os clientes TLS de bancada também validaram ingresso de participante e revogação. O aceite com dois aparelhos na LAN física segue no TF-05. [Registro do ingresso](tickets/TF-05-ingresso-certificado.md) |
+| TA05 | Sete testes de ingresso passaram dentro de uma suíte de 13 testes do processamento, em 27,054 s. A primeira prova Android demonstrou o coordenador no emulador. O aceite com dois emuladores foi executado na continuação abaixo. [Registro do ingresso](tickets/TF-05-ingresso-certificado.md) |
 
 O APK debug validado tem SHA-256 `0B7D47D5260E96749C023596EA82D8DC8F264B5170D4FEF514C1E552BAFA315B`. Os comandos do ensaio estão nos módulos. [APK e instrumentação](../mobile/README.md) · [Integração com Docker e ADB](../processamento/README.md)
+
+### Aceite em dois emuladores e controle da fala
+
+Sessão de 29/11/2026 sobre `3108936`, com dois AVDs Android 15, serviços locais, PostgreSQL 18.7 e RabbitMQ 4.4.1. As tarefas `assembleDebug`, `testDebugUnitTest` e `assembleDebugAndroidTest` passaram no Gradle offline. A suíte do processamento rodou com `python -B -m unittest discover -s tests -v` e `TOWER_ANDROID_TEST_SERIAL` e `TOWER_ANDROID_TEST_PEER` apontando para emuladores diferentes.
+
+| Evidência | Resultado |
+| --- | --- |
+| TA05 | Dois APKs conectaram ao mesmo vhost por TLS e SASL EXTERNAL com credenciais distintas. Vencimento, reuso e concorrência pelo código, CA inválida e revogação passaram. O TF-05 fechou com o aceite em simulação autorizado pelo responsável. [TF-05](tickets/TF-05-ingresso-certificado.md) |
+| TA06 | Cinco testes de domínio e persistência passaram. Na integração, a autoridade recebeu ACKs, transferiu e devolveu a palavra, e encerrou a concessão antes de atingir o estado FINALIZING. [TF-06](tickets/TF-06-controle-de-turno.md) |
+| TA07 | Dois testes Compose, o teste JVM do lease e o fluxo com AudioRecord nos dois AVDs passaram. Bloqueio de tela revogou a fala sem concedê-la outra vez ao desbloquear. Os testes focados de permissão revogada e de mudança para modo de comunicação passaram em 2,278 s e 1,886 s. [TF-07](tickets/TF-07-controles-android.md) |
+
+A suíte do processamento passou com 19 testes em 48,974 s. Também passaram quatro testes TA01, um ensaio TA03 e a regressão instrumentada do perfil. A saída WAN desligada e os quatro aparelhos na LAN física integram o TF-15.
 
 ## Cenários de aceite do projeto final
 

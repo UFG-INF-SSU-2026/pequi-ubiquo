@@ -507,11 +507,13 @@
             },
             "last_attempted_chunk_seq": {
               "type": "integer",
-              "minimum": 0
+              "minimum": -1,
+              "description": "Último frame tentado. -1 indica ausência de frames."
             },
             "last_durably_admitted_contiguous_seq": {
               "type": "integer",
-              "minimum": 0
+              "minimum": -1,
+              "description": "Última posição conhecida pelo APK. O processamento calcula o recibo oficial a partir dos frames persistidos."
             }
           },
           "required": [
@@ -562,6 +564,21 @@
             "room_version": {
               "type": "integer",
               "minimum": 0
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "available": {
+              "type": "boolean"
+            },
+            "turn_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "token_version": {
+              "type": "integer",
+              "minimum": 0
             }
           },
           "required": [
@@ -569,7 +586,9 @@
             "message_id",
             "room_id",
             "timestamp_utc",
-            "device_id"
+            "device_id",
+            "session_id",
+            "available"
           ]
         }
       },
@@ -613,7 +632,8 @@
                 "RENEW_TOKEN",
                 "MODE_PASSIVE_SENSING",
                 "MODE_OFF",
-                "ROOM_STATE"
+                "ROOM_STATE",
+                "TURN_RECEIPT"
               ]
             },
             "device_id": {
@@ -631,6 +651,38 @@
             "lease_duration_ms": {
               "type": "integer",
               "minimum": 0
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "snapshot": {
+              "type": "object",
+              "description": "Estado oficial, versão, integrantes e turno. Receber o snapshot por si só preserva o microfone parado."
+            },
+            "last_attempted_chunk_seq": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "last_durably_admitted_contiguous_seq": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "cut_seq": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "gaps": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
             }
           },
           "required": [

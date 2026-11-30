@@ -7,12 +7,16 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, ExitStack
 from datetime import datetime, timezone
 from http.client import HTTPSConnection
 from pathlib import Path
+from queue import Queue
 from threading import Thread
+from unittest.mock import patch
 from uuid import uuid4
 
 import pika
@@ -22,6 +26,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from broker_client import open_connection, publisher
 from certificate_fixture import client_csr, server_credential, test_authority
 from postgres_fixture import PostgresFixture, docker
+from tower_control.control import RoomControl
+from tower_control.worker import RoomBroker
+from tower_persistence.store import Store
 from tower_ingress.credentials import fingerprint_pem, pem
 from tower_ingress.httpd import BrokerControl, IngressServer
 from tower_ingress.service import Ingress
@@ -40,6 +47,7 @@ class IngressTransportTests(PostgresFixture):
         cls.directory = Path(temp.name)
         cls.ca = cls.directory / "ca.crt"
         authority = test_authority()
+        cls.authority = authority
         cls.ca.write_text(pem(authority.certificate), encoding="ascii")
         server_cert, server_key = cls.write_credential("server", *server_credential(authority))
         admin_key = ec.generate_private_key(ec.SECP256R1())
@@ -150,6 +158,11 @@ class IngressTransportTests(PostgresFixture):
         self.assertEqual(status, 201, joined.get("code"))
         self.assertEqual(joined["role"], "PARTICIPANT")
         participant_session = self.install_issued("participant", joined, participant)
+        rogue = test_authority().issue("tower-device-" + joined["device_id"], participant.public_key(),
+                                       datetime.now(timezone.utc))
+        invalid_session = self.write_credential("untrusted-participant", rogue, participant)
+        with self.assertRaises(pika.exceptions.AMQPConnectionError):
+            open_connection("127.0.0.1", self.broker_port, room["vhost"], self.ca, invalid_session)
         conn = open_connection("127.0.0.1", self.broker_port, room["vhost"], self.ca, participant_session)
         try:
             publisher(conn.channel())("tower.ingress." + joined["device_id"], "room.command",
@@ -165,26 +178,121 @@ class IngressTransportTests(PostgresFixture):
 
     @unittest.skipUnless(os.environ.get("TOWER_ANDROID_TEST_SERIAL"), "Bancada Android é opcional nesta suíte")
     def test_android_keystore_certificate_connects_to_rabbitmq(self):
-        android = [
-            os.environ.get("TOWER_ADB", "adb"), "-s", os.environ["TOWER_ANDROID_TEST_SERIAL"],
-        ]
+        self.exercise_android_pair()
 
-        def adb(*args):
-            completed = subprocess.run([*android, *args], text=True, capture_output=True, timeout=90)
+    @unittest.skipUnless(os.environ.get("TOWER_ANDROID_TEST_SERIAL") and os.environ.get("TOWER_ANDROID_TEST_PEER"),
+                         "TA07 requer dois Androids de teste")
+    def test_two_androids_transfer_release_and_finalize_using_real_capture(self):
+        self.exercise_android_pair(meeting=True)
+
+    def exercise_android_pair(self, meeting=False):
+        serial = os.environ["TOWER_ANDROID_TEST_SERIAL"]
+        peer = os.environ.get("TOWER_ANDROID_TEST_PEER")
+        if peer:
+            self.assertNotEqual(peer, serial)
+
+        def adb(device, *args):
+            completed = subprocess.run(
+                [os.environ.get("TOWER_ADB", "adb"), "-s", device, *args],
+                text=True, capture_output=True, timeout=90,
+            )
             if completed.returncode:
                 raise RuntimeError(completed.stdout + completed.stderr)
             return completed.stdout
 
-        for port in (self.https_port, self.broker_port):
-            tcp = f"tcp:{port}"
-            adb("reverse", tcp, tcp)
-            self.addCleanup(adb, "reverse", "--remove", tcp)
+        for device in filter(None, (serial, peer)):
+            for port in (self.https_port, self.broker_port):
+                tcp = f"tcp:{port}"
+                adb(device, "reverse", tcp, tcp)
+                self.addCleanup(adb, device, "reverse", "--remove", tcp)
         ca = base64.b64encode(self.ca.read_bytes()).decode("ascii")
-        result = adb(
-            "shell", "am", "instrument", "-w",
-            "-e", "class", "br.ufg.towerai.IngressConnectionTest",
-            "-e", "towerOrigin", f"https://127.0.0.1:{self.https_port}",
-            "-e", "towerCa", ca, "-e", "towerPairingCode", self.service.new_pairing_code(),
-            "br.ufg.towerai.finalapp.test/androidx.test.runner.AndroidJUnitRunner",
-        )
-        self.assertIn("OK (1 test)", result)
+
+        def instrument(device, **arguments):
+            extra = [item for key, value in arguments.items() for item in ("-e", key, value)]
+            result = adb(device, "shell", "am", "instrument", "-w",
+                         "-e", "class", "br.ufg.towerai.IngressConnectionTest",
+                         "-e", "towerOrigin", f"https://127.0.0.1:{self.https_port}",
+                         "-e", "towerCa", ca, *extra,
+                         "br.ufg.towerai.finalapp.test/androidx.test.runner.AndroidJUnitRunner")
+            self.assertIn("OK (1 test)", result)
+
+        code = self.service.new_pairing_code()
+        if not peer:
+            instrument(serial, towerPairingCode=code)
+            return
+
+        created = Queue()
+        joined = Queue()
+        create_room = self.service.create_room
+        join_room = self.service.join
+
+        def observe(action, observed):
+            def process(*args, **kwargs):
+                response = action(*args, **kwargs)
+                observed.put(response)
+                return response
+            return process
+
+        with (patch.object(self.service, "create_room", side_effect=observe(create_room, created)),
+              patch.object(self.service, "join", side_effect=observe(join_room, joined)),
+              ThreadPoolExecutor(max_workers=2) as pool):
+            coordinator = pool.submit(instrument, serial, towerPairingCode=code,
+                                      towerFinish="meeting" if meeting else "release")
+            room = created.get(timeout=25)
+            participant = pool.submit(instrument, peer, towerRole="PARTICIPANT",
+                                      towerRoomId=room["room_id"], towerJoinKey=room["join_key"],
+                                      towerFinish="meeting" if meeting else "revoke")
+            member = joined.get(timeout=25)
+            self.assertNotEqual(room["device_id"], member["device_id"])
+            if meeting:
+                self.run_meeting_adapter(room, coordinator, participant)
+                return
+            expected = {"tower-device-" + device["device_id"] for device in (room, member)}
+            for _ in range(30):
+                connections = json.loads(docker(*self.compose, "exec", "-T", "rabbitmq", "rabbitmqctl",
+                                                "list_connections", "user", "vhost", "ssl", "auth_mechanism",
+                                                "--formatter", "json"))
+                observed = {entry["user"] for entry in connections if entry["vhost"] == room["vhost"]
+                            and entry["ssl"] and entry["auth_mechanism"] == "EXTERNAL"}
+                if observed == expected:
+                    break
+                time.sleep(.2)
+            self.assertEqual(observed, expected)
+            key = ec.generate_private_key(ec.SECP256R1())
+            identity = self.authority.issue("tower-svc-orchestrator", key.public_key(), datetime.now(timezone.utc))
+            files = self.write_credential("ta05-control", identity, key)
+            with closing(open_connection("127.0.0.1", self.broker_port, room["vhost"], self.ca, files)) as conn:
+                publisher(conn.channel())("tower.control.ex", f"room.{room['room_id']}.device.{room['device_id']}",
+                                          b"ta05-finish", "ta05-finish")
+            self.service.revoke(room["room_id"], member["device_id"])
+            coordinator.result(timeout=15)
+            participant.result(timeout=15)
+
+    def run_meeting_adapter(self, room, coordinator, participant):
+        control = RoomControl(Store(self.dsn))
+        with ExitStack() as resources:
+            connections = []
+            for role in ("validator", "orchestrator"):
+                key = ec.generate_private_key(ec.SECP256R1())
+                cert = self.authority.issue(f"tower-svc-{role}", key.public_key(), datetime.now(timezone.utc))
+                credential = self.write_credential(f"ta07-{role}", cert, key)
+                conn = resources.enter_context(open_connection("127.0.0.1", self.broker_port,
+                                                               room["vhost"], self.ca, credential))
+                connections.append(conn)
+            adapter = RoomBroker(control, room["room_id"], *connections)
+            deadline = time.monotonic() + 50
+            while not (coordinator.done() and participant.done()) and time.monotonic() < deadline:
+                adapter.step()
+                time.sleep(.025)
+            try:
+                coordinator.result(timeout=5)
+                participant.result(timeout=5)
+            except (AssertionError, TimeoutError) as failure:
+                with control._connect() as db:
+                    trace = db.execute(
+                        """SELECT payload->>'room_version', payload->>'command', payload->>'status'
+                           FROM outbox WHERE room_id=%s AND payload->>'command' <> 'RENEW_TOKEN'
+                           ORDER BY sequence""", (room["room_id"],),
+                    ).fetchall()
+                raise AssertionError(f"Transições observadas antes da falha: {trace}") from failure
+            self.assertEqual(control.snapshot(room["room_id"])["state"], "FINALIZING")

@@ -38,7 +38,7 @@ Dependências e pesos são preparados antes de operar offline. PostgreSQL e inte
 | FINALIZATION_FAILED | Preservar material reconciliado. Permitir nova tentativa ou a finalização parcial explicitamente autorizada. |
 | CLOSED | Snapshot e PDF persistidos. A chave de ingresso é invalidada. Revisão cria uma versão local rastreável. |
 
-O orquestrador serializa as mudanças por sala. A versão da sala e a versão do token identificam estados e concessões. No handoff, valida-se o destino antes de revogar, reconcilia-se o corte anterior e concede-se uma nova versão após ACK de revogação ou recuperação segura do lease. O destino libera a indicação de fala depois de confirmar captura pronta com o token vigente. Ausência de ACK, concorrência com PAUSE/END e expiração da concessão entram nos testes de recuperação.
+O orquestrador serializa as mudanças por sala. A versão da sala e a versão do token identificam estados e concessões. No handoff, valida-se o destino antes de revogar e concede-se uma nova versão após ACK de parada ou reconciliação segura. A expiração do lease aciona revogação e mantém o bloqueio. O destino libera a indicação de fala depois de confirmar captura pronta com o token vigente. O recibo representa a maior sequência contígua persistida e informa separadamente o corte, o último frame tentado e as lacunas.
 
 ## Controle de fala e resolução nominal
 

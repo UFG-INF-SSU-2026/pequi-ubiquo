@@ -22,3 +22,9 @@ Em Linux ou macOS, use `bash gradlew` com as mesmas tarefas. O teste instrumenta
 Importe o certificado público da CA de confiança e informe a origem HTTPS do computador de processamento, incluindo a porta. O coordenador seleciona **Coordenação**, informa o código presencial e cria a sala. O participante informa o ID e a chave recebidos do coordenador. Depois de obter a credencial, use **Conectar ao RabbitMQ**. O APK verifica o SAN do host de cada serviço, assina o CSR no Keystore e usa o certificado de sessão em AMQPS com SASL EXTERNAL. O endereço AMQPS vem da resposta HTTPS autenticada.
 
 Ao configurar a bancada, use os procedimentos dos dois hosts e verifique primeiro com dados de teste. [Processamento](../processamento/README.md) · [RabbitMQ](../broker/README.md)
+
+## Controle da reunião
+
+Depois de conectar ao broker, conceda a permissão e toque em **Habilitar microfone da sala** com o APK visível. O serviço Android exibe uma notificação. O coordenador inicia, pausa, retoma e finaliza a reunião. O titular vigente pode passar a palavra pelo seletor. O participante titular pode confirmar **Encerrar minha fala**, devolvendo ao coordenador elegível. O painel atualiza a vez de falar quando o orquestrador recebe a confirmação de captura pronta.
+
+O serviço conclui a parada da captura antes de confirmar a revogação. Tela bloqueada, perda de permissão, desconexão e expiração do lease invalidam a captura. O retorno usa sincronização da sala e uma nova concessão. A publicação de PCM será ligada no TF-08 e a telemetria passiva no TF-11. [Controle da sala](../docs/tickets/TF-06-controle-de-turno.md) · [Controles Android](../docs/tickets/TF-07-controles-android.md)

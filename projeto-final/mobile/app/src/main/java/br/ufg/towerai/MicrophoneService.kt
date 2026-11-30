@@ -1,0 +1,187 @@
+package br.ufg.towerai
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.IBinder
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+class MicrophoneService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+    private var recorder: AudioRecord? = null
+    private var expiresAt = 0L
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) disarm()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ContextCompat.registerReceiver(this, screen, IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Microfone da sala", NotificationManager.IMPORTANCE_LOW))
+        val notification = Notification.Builder(this, CHANNEL)
+            .setContentTitle("Tower AI")
+            .setContentText("Microfone disponível para a reunião")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setOngoing(true)
+            .build()
+        try {
+            startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            instance = this
+            available.value = true
+        } catch (_: SecurityException) {
+            disarm()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    @SuppressLint("MissingPermission")
+    internal suspend fun capture(deadline: Long): Boolean {
+        val ready = CompletableDeferred<Boolean>()
+        val audio = synchronized(lock) {
+            if (!available.value || deadline <= SystemClock.elapsedRealtime() || !permission()) return false
+            stopCapture()
+            val minimum = AudioRecord.getMinBufferSize(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            if (minimum <= 0) return false
+            val source = runCatching {
+                AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16_000, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 3_200))
+            }.getOrNull() ?: return false
+            recorder = source
+            expiresAt = deadline
+            source
+        }
+        scope.launch {
+            var interrupted = false
+            try {
+                synchronized(lock) {
+                    if (recorder !== audio) return@launch
+                    audio.startRecording()
+                }
+                val samples = ShortArray(320)
+                val manager = getSystemService(AudioManager::class.java)
+                while (true) {
+                    if (!permission() || manager.mode == AudioManager.MODE_IN_CALL ||
+                        manager.mode == AudioManager.MODE_IN_COMMUNICATION) {
+                        interrupted = true
+                        break
+                    }
+                    val read = synchronized(lock) {
+                        if (recorder !== audio || SystemClock.elapsedRealtime() >= expiresAt) return@launch
+                        if (audio.activeRecordingConfiguration?.isClientSilenced == true) {
+                            interrupted = true
+                            AudioRecord.ERROR
+                        } else {
+                            audio.read(samples, 0, samples.size, AudioRecord.READ_NON_BLOCKING)
+                        }
+                    }
+                    if (read < 0) {
+                        interrupted = true
+                        break
+                    }
+                    if (read > 0 && !ready.isCompleted) {
+                        synchronized(lock) {
+                            if (recorder === audio && SystemClock.elapsedRealtime() < expiresAt) {
+                                capturing.value = true
+                                ready.complete(true)
+                            }
+                        }
+                    }
+                    delay(20)
+                }
+            } catch (_: IllegalStateException) {
+                interrupted = true
+            } catch (_: SecurityException) {
+                interrupted = true
+            } finally {
+                ready.complete(false)
+                synchronized(lock) {
+                    if (recorder === audio) {
+                        stopCapture()
+                        if (interrupted) disarm()
+                    }
+                }
+            }
+        }
+        return withTimeoutOrNull(minOf(1_500, maxOf(1, deadline - SystemClock.elapsedRealtime()))) {
+            ready.await()
+        } == true
+    }
+
+    internal fun renew(deadline: Long): Boolean = synchronized(lock) {
+        if (!capturing.value || SystemClock.elapsedRealtime() >= expiresAt) return false
+        expiresAt = deadline
+        true
+    }
+
+    internal fun stopCapture() = synchronized(lock) {
+        val audio = recorder
+        recorder = null
+        expiresAt = 0
+        if (audio != null) {
+            if (audio.recordingState == AudioRecord.RECORDSTATE_RECORDING) audio.stop()
+            audio.release()
+        }
+        capturing.value = false
+    }
+
+    internal fun disarm() {
+        available.value = false
+        stopCapture()
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        disarm()
+        instance = null
+        unregisterReceiver(screen)
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun permission() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        private const val CHANNEL = "tower-room-microphone"
+        @Volatile internal var instance: MicrophoneService? = null
+            private set
+        private val available = MutableStateFlow(false)
+        private val capturing = MutableStateFlow(false)
+        internal val isAvailable = available.asStateFlow()
+        internal val isCapturing = capturing.asStateFlow()
+    }
+}

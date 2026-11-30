@@ -151,7 +151,8 @@ class Store:
                 return False, None
             return True, apply(RoomTransaction(conn, room_id))
 
-    def publish_next(self, publish: Callable[[Event], None], retry_delay: float = 1) -> bool:
+    def publish_next(self, publish: Callable[[Event], None], retry_delay: float = 1, *,
+                     room_id: str | None = None, exchange: str | None = None) -> bool:
         """The callback returns after broker confirm or raises. Retries keep the event ID."""
         error = None
         with psycopg.connect(self.dsn) as conn:
@@ -159,12 +160,15 @@ class Store:
                 """SELECT event_id, room_id, exchange, routing_key, payload
                    FROM outbox AS pending
                    WHERE published_at IS NULL AND next_attempt_at <= clock_timestamp()
+                     AND (%s::text IS NULL OR room_id = %s) AND (%s::text IS NULL OR exchange = %s)
                      AND NOT EXISTS (
                          SELECT 1 FROM outbox AS earlier
                          WHERE earlier.room_id = pending.room_id AND earlier.sequence < pending.sequence
+                           AND (%s::text IS NULL OR earlier.exchange = %s)
                            AND earlier.published_at IS NULL
                      )
-                   ORDER BY sequence LIMIT 1 FOR UPDATE SKIP LOCKED"""
+                   ORDER BY sequence LIMIT 1 FOR UPDATE SKIP LOCKED""",
+                (room_id, room_id, exchange, exchange, exchange, exchange),
             ).fetchone()
             if row is None:
                 return False

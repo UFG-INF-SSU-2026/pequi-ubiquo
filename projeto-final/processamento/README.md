@@ -81,3 +81,11 @@ Em outro terminal local com a mesma configuração, `python -B -m tower_ingress.
 TA05 usa um PostgreSQL e um RabbitMQ descartáveis e dois pontos HTTPS com certificados de teste. Execute `python -B -m unittest discover -s tests -v` com as imagens locais e as bibliotecas Python instaladas. [Configuração do broker](../broker/README.md) · [Registro do TF-05](../docs/tickets/TF-05-ingresso-certificado.md)
 
 Para incluir o cliente Android no ensaio de bancada, instale o APK debug e o APK instrumentado em um emulador descartável, configure `TOWER_ANDROID_TEST_SERIAL` com o serial do ADB e rode a suíte de novo. Use `TOWER_ADB` se o executável estiver fora do PATH. A fixture usa redirecionamentos ADB locais e remove os redirecionamentos ao encerrar. Ela provisiona uma identidade por CSR assinado no Android Keystore e exercita o HTTPS e a conexão AMQPS. [Compilar o APK e os testes](../mobile/README.md)
+
+## Controle de sala
+
+Aplique as migrações e execute `python -B -m tower_control.worker` com o ingresso e RabbitMQ ativos. Reuse `TOWER_DATABASE_URL` e `TOWER_AMQPS_URI` do processamento. Configure `TOWER_AMQP_CA`, `TOWER_VALIDATOR_CERT`, `TOWER_VALIDATOR_KEY`, `TOWER_ORCHESTRATOR_CERT` e `TOWER_ORCHESTRATOR_KEY` com arquivos locais. Os certificados cliente usam CN `tower-svc-validator` e `tower-svc-orchestrator`. O consumidor obtém o autor e a sala da fila provisionada, confirma a entrega após a transação de controle e entrega a outbox com publisher confirms.
+
+O controle aceita comandos e ACKs do APK, usa heartbeat e revoga concessões vencidas. Até o TF-08, o adaptador encaminha mensagens de áudio recebidas fora do fluxo implementado para a fila de falhas. O TF-12 consome a barreira de finalização para gerar a ata.
+
+Para repetir o ensaio de controle em dois Androids descartáveis, configure também `TOWER_ANDROID_TEST_PEER` com o segundo serial e rode a suíte de processamento com os dois APKs instalados. [TF-06](../docs/tickets/TF-06-controle-de-turno.md) · [TF-07](../docs/tickets/TF-07-controles-android.md)
