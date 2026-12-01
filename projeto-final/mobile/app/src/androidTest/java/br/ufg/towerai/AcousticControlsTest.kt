@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -14,6 +15,28 @@ import java.time.Instant
 
 class AcousticControlsTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun indicatorDistinguishesSignalFromTheCurrentGrant() {
+        val recording = mutableStateOf(false)
+        val primary = mutableStateOf(false)
+        val level = MutableStateFlow(0f)
+        compose.setContent { AudioCaptureIndicator(recording.value, primary.value, level) }
+        compose.onNodeWithText("Captação em espera").assertIsDisplayed()
+        compose.runOnIdle { recording.value = true }
+        compose.onNodeWithText("Aguardando áudio").assertIsDisplayed()
+        compose.runOnIdle { level.value = .7f }
+        compose.onNodeWithText("Recebendo áudio").assertIsDisplayed()
+        compose.onNodeWithText("Microfone principal da sala").assertDoesNotExist()
+        compose.runOnIdle {
+            primary.value = true
+            level.value = 0f
+        }
+        compose.onNodeWithText("Aguardando áudio").assertIsDisplayed()
+        compose.onNodeWithText("Microfone principal da sala").assertIsDisplayed()
+        compose.runOnIdle { primary.value = false }
+        compose.onNodeWithText("Microfone principal da sala").assertDoesNotExist()
+    }
 
     @Test
     fun duplicateNamesRequireSelectionAndCancellationDoesNotConfirm() {

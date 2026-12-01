@@ -1,4 +1,4 @@
-# Tower AI Processamento 0.2.0-alpha.2
+# Tower AI 0.2.0-alpha.3
 
 No Windows, o instalador do Processamento traz um assistente para rodar a sala inteira no mesmo PC. Para usar computadores separados, instale cada componente no seu próprio computador na mesma rede. As duas aplicações são operadas pelo terminal.
 
@@ -9,13 +9,13 @@ No Windows, o instalador do Processamento traz um assistente para rodar a sala i
 **Ubuntu 26.04.** Em um terminal na pasta dos instaladores que você baixou, use o comando correspondente. Tenha Docker Engine com o plugin Compose e acesso ao daemon com a sua conta.
 
 ```bash
-sudo apt install ./tower-ai-broker-ubuntu-0.1.0-alpha.1.deb
-sudo apt install ./tower-ai-processamento-ubuntu-0.2.0-alpha.2.deb
+sudo apt install ./tower-ai-broker-ubuntu-0.2.0-alpha.3.deb
+sudo apt install ./tower-ai-processamento-ubuntu-0.2.0-alpha.3.deb
 ```
 
 O `apt` resolve as dependências declaradas do Python. Os comandos instalados são `tower-broker` e `tower-processador`. Os dados e o ambiente Python ficam na conta do operador, em `%LOCALAPPDATA%\TowerAI\dados` no Windows e em `${XDG_DATA_HOME:-$HOME/.local/share}/tower-ai` no Ubuntu.
 
-**Android 10 ou superior.** Use o APK de bancada 0.2.0-alpha.1, compatível com esta atualização do Processamento. Ele é assinado com a chave de debug do build local.
+**Android 10 ou superior.** Use o APK de bancada 0.2.0-alpha.3, assinado com a chave de debug do build local.
 
 ## Primeiro teste no mesmo PC Windows
 
@@ -53,6 +53,13 @@ Para parar, pressione Ctrl+C nos dois terminais de subida e execute `parar` com 
 
 Execute `preparar --ia` no processamento. Separe um checkpoint local do Whisper large-v3-turbo convertido para CTranslate2. Carregue o Qwen2.5-7B-Instruct em um servidor local compatível com a API do llama.cpp, com contexto de pelo menos 4096 e HTTP em loopback. Os pesos e o servidor do Qwen são preparados à parte.
 
-Suba o processamento com `subir --whisper caminho/do/checkpoint --dispositivo cpu --qwen http://127.0.0.1:8080`. No Ubuntu, instale o Tk do Python para abrir a janela de atas. Em CUDA, use `--dispositivo cuda` com as bibliotecas compatíveis já instaladas.
+No Ubuntu x64, use a edição CPU do [llama.cpp para Ubuntu](https://github.com/ggml-org/llama.cpp/releases). Se faltar `libgomp.so.1`, instale `libgomp1` com o apt. Mantenha juntas as partes do GGUF, se o modelo for dividido, e passe o caminho da primeira parte ao servidor. No primeiro terminal, suba o Qwen. No segundo, suba o processamento depois que o broker estiver disponível.
+
+```bash
+./llama-server -m /caminho/qwen2.5-7b-instruct.gguf --host 127.0.0.1 --port 8080 -c 4096 --alias qwen2.5-7b-instruct
+tower-processador subir --whisper /caminho/do/checkpoint --dispositivo cpu --qwen http://127.0.0.1:8080
+```
+
+No Windows, use `tower-processador.cmd subir` com os mesmos argumentos e os caminhos locais do checkpoint. Em CUDA, use `--dispositivo cuda` com as bibliotecas compatíveis já instaladas. No Ubuntu, o Tk do Python é necessário apenas para a janela local aberta pelo comando `atas`.
 
 Após encerrar, abra o catálogo no endereço anunciado pelo processamento. Quando hospedado no mesmo computador, ele usa por padrão a porta TCP 8780. A página lista os PDFs disponíveis para visualização e download. O comando `web` inicia o catálogo separadamente quando necessário.

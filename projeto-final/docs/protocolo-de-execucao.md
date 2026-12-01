@@ -45,6 +45,12 @@ python -B projeto-final/docs/verificar_acervo.py
 | Lacunas | Teste pendente, motivo concreto, efeito na conclusão e responsável pela decisão quando aplicável |
 | Uso de IA | Ferramenta, finalidade, contribuição adotada ou ajustada e forma de verificação |
 
+## Compactação de contexto por tarefa
+
+1. Antes de trocar de tarefa, atualize o resumo de retomada da rodada em `projeto-final/dados/ensaios/`. Registre o objetivo, o estado, as decisões, os arquivos alterados, a evidência ou o bloqueio e a próxima ação executável.
+2. Use a compactação nativa da conversa quando estiver disponível na sessão. Retome pelo resumo e pelas instruções do projeto, reabrindo os arquivos relevantes para a próxima tarefa.
+3. Atualize a mesma entrada se a tarefa for retomada ou corrigida. Preserve o caminho dos logs, versões e artefatos que comprovam o estado registrado.
+
 ## Práticas de engenharia e uso de IA
 
 | Prática | Aplicação no Tower AI |

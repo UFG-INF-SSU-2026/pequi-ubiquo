@@ -7,6 +7,7 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
@@ -27,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.rabbitmq.client.Connection
 import com.rabbitmq.client.ShutdownListener
@@ -38,11 +40,10 @@ import java.security.cert.X509Certificate
 import java.util.UUID
 
 @Composable
-internal fun IngressScreen() {
+internal fun IngressScreen(creating: Boolean?, selectMode: (Boolean?) -> Unit) {
     val context = LocalContext.current
     val saved = remember { context.getSharedPreferences("room_access", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
-    var creating by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var acknowledged by remember { mutableStateOf(saved.getBoolean("capture_notice", false)) }
     var origin by rememberSaveable { mutableStateOf(saved.getString("origin", "").orEmpty()) }
     var root by remember {
@@ -136,7 +137,7 @@ internal fun IngressScreen() {
         connection = null
         joined = null
         paired = null
-        creating = null
+        selectMode(null)
         code = ""
         duration = ""
         message = null
@@ -145,8 +146,9 @@ internal fun IngressScreen() {
 
     val mode = creating
     if (mode == null) {
-        Button(onClick = { creating = true }, modifier = Modifier.fillMaxWidth()) { Text("Criar") }
-        OutlinedButton(onClick = { creating = false }, modifier = Modifier.fillMaxWidth()) { Text("Conectar") }
+        val button = Modifier.widthIn(max = 280.dp).fillMaxWidth()
+        Button(onClick = { selectMode(true) }, modifier = button) { Text("Criar") }
+        OutlinedButton(onClick = { selectMode(false) }, modifier = button) { Text("Conectar") }
         return
     }
 

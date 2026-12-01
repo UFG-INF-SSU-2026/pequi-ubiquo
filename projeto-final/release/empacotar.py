@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "release"
-VERSION = "0.2.0-alpha.2"
+VERSION = "0.2.0-alpha.3"
 OUTPUT = ROOT / "dados" / "releases" / VERSION
 APK = ROOT / "mobile/app/build/outputs/apk/debug/app-debug.apk"
 COMPONENTS = {"broker": ("Broker", "broker"), "processamento": ("Processamento", "processador")}
@@ -19,7 +19,7 @@ COMPONENTS = {"broker": ("Broker", "broker"), "processamento": ("Processamento",
 
 def stage(component, directory):
     module = ROOT / component
-    for pattern in ("*.py", "*.txt", "*.yaml", "*.json", "*.conf", "enabled_plugins", "README.md",
+    for pattern in ("*.py", "*.txt", "*.yaml", "*.json", "*.conf", "enabled_plugins", "*.md",
                     "tower_*/**/*.py", "tower_*/**/*.sql"):
         for source in sorted(module.glob(pattern)):
             if source.is_file() and not source.name.endswith(".local.json"):

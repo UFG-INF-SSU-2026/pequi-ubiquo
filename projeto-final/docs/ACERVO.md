@@ -2,7 +2,7 @@
 
 Este acervo registra a passagem da engenharia de produto para a engenharia de software do Tower AI. A primeira etapa reuniu necessidades, comparou a trajetória dos marcos com o feedback da disciplina, definiu o novo funcionamento e rastreou requisitos e critérios de aceite no DEARS v2.3. A etapa atual organiza a execução em tickets locais, com dependências, critérios de conclusão e espaço para registrar alterações e evidências. A implementação começa pela execução desses tickets.
 
-A referência desta edição é o DEARS v2.3 consolidado em 29 de novembro de 2026 e mantido integralmente no repositório. A avaliação documental de 9,30/10 corresponde a 83,7 pontos em nove critérios de peso igual. A rubrica oficial avalia apresentação e artefatos. [DEARS completo](dears/DEARS-v2.3.md) · [Histórico de decisões](dears/historico-de-decisoes.md)
+A [arquitetura da rede de sensores v3](rede-sensores-v3.md) orienta as salas novas. As seções abaixo registram a elaboração do DEARS v2.3, consolidado em 29 de novembro de 2026 e mantido integralmente no repositório. A avaliação documental de 9,30/10 corresponde a 83,7 pontos em nove critérios de peso igual. A rubrica oficial avalia apresentação e artefatos. [DEARS completo](dears/DEARS-v2.3.md) · [Histórico de decisões](dears/historico-de-decisoes.md)
 
 ## Por que chegou a este desenho
 

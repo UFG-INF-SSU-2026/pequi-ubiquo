@@ -289,7 +289,21 @@ O pacote Windows foi gerado com `python -B release/empacotar.py --componente pro
 
 No mesmo workspace, o Codex retirou **Tópicos discutidos** do modelo de impressão das próximas atas e aplicou o arquivo verificado à instalação local. Uma amostra com o mesmo trecho no resumo e nos tópicos foi gerada pelo ReportLab, conferida por extração de texto e renderizada com `pdftoppm`. O PDF exibe **Resumo executivo**, **Decisões**, **Plano de ação** e **Evidências da transcrição**. A suíte `test_minutes.py` teve três testes aprovados e o ensaio opcional de Qwen foi pulado. RF08, AC07 e TA12.
 
+### Ajustes de interface e prova multiplataforma · 01/12/2026
+
+| Verificação | Resultado |
+| --- | --- |
+| Android 15 | O Gradle offline compilou a versão 0.2.0-alpha.3. Passaram oito testes JVM e 12 instrumentados, incluindo o novo caso do indicador de captação, com espera, silêncio, sinal e mudança da concessão. A captura de tela confirma a posição dos botões na abertura. |
+| Broker | `python -B -m unittest discover -s tests -v`, a partir de `broker/`, aprovou o TA03 no Windows com Docker Desktop e no Ubuntu 26.04 WSL2 com Docker Engine Linux. O cenário verifica mTLS, ACL, confirmações e reentrega após reinício. O pacote Ubuntu foi refeito para garantir leitura dos certificados no contêiner mesmo quando a importação usa `umask 077`. |
+| Processamento | `python -B -m unittest discover -s tests -v`, a partir de `processamento/`, registrou 54 casos aprovados e cinco opcionais pulados em cada plataforma. Os casos incluem seleção por qualidade via RabbitMQ, encerramento por temporizador, geração de ata com modelo controlado, consulta HTTP e integridade dos bytes do download. Na execução dos pacotes Ubuntu, o broker e o PostgreSQL ficaram saudáveis, as migrações passaram, o pareamento gerou código e o catálogo retornou HTTP 200. |
+| Modelos reais no Ubuntu | O Whisper large-v3-turbo em CPU transcreveu 28 palavras da fala sintética em português. O Qwen2.5-7B-Instruct em CPU, servido em loopback pelo llama.cpp, produziu citações aceitas pelo processamento. A prova gerou PDF com **Resumo executivo** e sem o título **Tópicos discutidos**. |
+| Release | Cinco artefatos da 0.2.0-alpha.3 foram empacotados e tiveram seus SHA-256 conferidos. O APK na pasta local de release corresponde ao build instalado no emulador. |
+
+Os artefatos e logs estão no diretório local `projeto-final/dados/ensaios/multiplataforma-v3/`, com o estado por tarefa em `retomada.md`. A bancada Ubuntu rodou no WSL2. A eleição acústica entre vários celulares físicos permanece para ensaio em sala. [Arquitetura v3](rede-sensores-v3.md) · [Guia da release](../release/README.md) · [Procedimento de retomada](protocolo-de-execucao.md)
+
 ## Cenários de aceite do projeto final
+
+Esta seção mantém os cenários da versão 2.3. Para as salas atuais, use a matriz de rastreabilidade e os cenários da [rede de sensores v3](rede-sensores-v3.md).
 
 Os cenários estão **planejados**. Cada ticket pode exercitar uma parte com testes de domínio, contrato ou integração antes do ensaio completo. Registrar versão, host, versões do Android, relógio de medição, parâmetros, ações, resultados e links de evidência.
 

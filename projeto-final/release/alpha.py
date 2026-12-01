@@ -118,7 +118,8 @@ def configure(args):
         candidate.mkdir(mode=0o700)
         if BROKER:
             certs = candidate / "certificados"
-            certs.mkdir(mode=0o755)
+            certs.mkdir()
+            certs.chmod(0o755)
             with ZipFile(args.arquivo) as archive:
                 for name in BROKER_FILES:
                     target = candidate / name if name == "broker.json" else certs / name
@@ -239,7 +240,7 @@ def stop_child(child):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Tower AI 0.2.0-alpha.2")
+    parser = argparse.ArgumentParser(description="Tower AI 0.2.0-alpha.3")
     commands = parser.add_subparsers(dest="command", required=True)
     configuration = commands.add_parser("configurar")
     start = commands.add_parser("subir")

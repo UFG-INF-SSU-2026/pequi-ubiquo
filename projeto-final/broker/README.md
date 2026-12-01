@@ -6,6 +6,8 @@ Confirmar publicação é responsabilidade do broker. O processamento confirma a
 
 Primeiro passo [RabbitMQ, topologia e ACL](../docs/tickets/TF-03-broker.md).
 
+Para instalar em outra máquina ou trocar de rede, siga o [roteiro de configuração do IP](configurar-ip.md). O roteiro também acompanha os instaladores.
+
 ## Subir o broker local
 
 No diretório deste módulo, use a imagem RabbitMQ 4.4.1 preparada no Docker. O Compose usa a imagem disponível localmente e um volume persistente. Em `certificados/`, coloque `ca.crt`, `server.crt` e `server.key`. Restrinja a chave privada ao operador e ao processo do RabbitMQ. O certificado do broker deve ter `serverAuth` e SAN com o IP ou nome que o APK e o processamento vão usar. A chave de assinatura da CA permanece com o serviço de emissão protegido.

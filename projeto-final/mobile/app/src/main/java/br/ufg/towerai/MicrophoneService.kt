@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.log10
 
 class MicrophoneService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -121,6 +122,7 @@ class MicrophoneService : Service() {
                         } else {
                             val size = audio.read(samples, 0, samples.size, AudioRecord.READ_NON_BLOCKING)
                             if (size > 0) {
+                                updateSignalLevel(samples, size)
                                 onSamples(samples, size)
                                 if (!ready.isCompleted) {
                                     if (passive) sensing.value = true else capturing.value = true
@@ -161,6 +163,19 @@ class MicrophoneService : Service() {
         true
     }
 
+    private fun updateSignalLevel(samples: ShortArray, size: Int) {
+        var energy = 0L
+        for (index in 0 until size) {
+            val sample = samples[index].toLong()
+            energy += sample * sample
+        }
+        val power = energy / (size * 32_768.0 * 32_768.0)
+        val measured = if (power == 0.0) 0f else ((10 * log10(power) + 48) / 42).coerceIn(0.0, 1.0).toFloat()
+        val previous = level.value
+        val smoothed = if (measured >= previous) measured else previous * .7f + measured * .3f
+        level.value = if (smoothed < .015f) 0f else smoothed
+    }
+
     internal fun stopCapture() = synchronized(lock) {
         val audio = recorder
         recorder = null
@@ -171,6 +186,7 @@ class MicrophoneService : Service() {
         }
         capturing.value = false
         sensing.value = false
+        level.value = 0f
     }
 
     internal fun stopSensing() = synchronized(lock) {
@@ -201,8 +217,10 @@ class MicrophoneService : Service() {
         private val available = MutableStateFlow(false)
         private val capturing = MutableStateFlow(false)
         private val sensing = MutableStateFlow(false)
+        private val level = MutableStateFlow(0f)
         internal val isAvailable = available.asStateFlow()
         internal val isCapturing = capturing.asStateFlow()
         internal val isSensing = sensing.asStateFlow()
+        internal val signalLevel = level.asStateFlow()
     }
 }

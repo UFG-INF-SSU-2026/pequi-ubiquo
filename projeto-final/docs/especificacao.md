@@ -1,10 +1,10 @@
 # Especificação do sistema · Tower AI v2.3
 
-Resumo para a implementação. Requisitos, decisões e propostas detalhadas estão no [DEARS v2.3 completo](dears/DEARS-v2.3.md). Os [requisitos funcionais](requisitos-funcionais.md), os [requisitos não funcionais](requisitos-nao-funcionais.md) e os [testes](testes-e-evidencias.md) usam os mesmos identificadores em todo o acervo.
+Referência histórica para as salas v2.3. Requisitos, decisões e propostas detalhadas estão no [DEARS v2.3 completo](dears/DEARS-v2.3.md). Os [requisitos funcionais](requisitos-funcionais.md), os [requisitos não funcionais](requisitos-nao-funcionais.md) e os [testes](testes-e-evidencias.md) usam os mesmos identificadores em todo o acervo.
 
 Os oito pontos da auditoria e os conflitos com esta revisão estão na [proposta de rede de sensores acústicos](proposta-rede-sensores-acusticos.md).
 
-A [arquitetura da rede de sensores v3](rede-sensores-v3.md) define os contratos e cenários do novo fluxo.
+A [arquitetura da rede de sensores v3](rede-sensores-v3.md) define o fluxo vigente.
 
 ## Propósito e escopo
 

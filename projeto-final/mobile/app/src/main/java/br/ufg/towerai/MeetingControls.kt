@@ -38,7 +38,6 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
     val client = remember(connection) { RoomSession(room, connection, audio) }
     val snapshot by client.snapshot.collectAsState()
     val feedback by client.feedback.collectAsState()
-    val transcript by client.transcript.collectAsState()
     val available by MicrophoneService.isAvailable.collectAsState()
     val capturing by MicrophoneService.isCapturing.collectAsState()
     val sensing by MicrophoneService.isSensing.collectAsState()
@@ -84,7 +83,16 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
         }
         MeetingControls(view, room.deviceId, room.role == "COORDINATOR", available, capturing,
             sensorNetwork = room.sensorNetwork, send = client::command)
-        if (sensing) Text("Sensoriamento passivo")
+        if (room.sensorNetwork && view.state in setOf("WAITING", "ACTIVE", "PAUSED")) {
+            val current = view.turn?.takeIf { view.state == "ACTIVE" && it.phase == "CURRENT" }
+            AudioCaptureIndicator(
+                recording = capturing || sensing,
+                primary = current?.device == room.deviceId,
+                signal = MicrophoneService.signalLevel,
+            )
+        } else if (sensing && !room.sensorNetwork) {
+            Text("Sensoriamento passivo")
+        }
         if (!room.sensorNetwork && room.role == "COORDINATOR" && view.state == "ACTIVE") {
             CaptureStatus(quality?.takeIf { it.version == view.version })
         }
@@ -94,7 +102,6 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
         minutes?.takeIf { it.version == view.version }?.let { status ->
             MinutesPanel(status, room.role == "COORDINATOR") { action -> client.command(action, view) }
         }
-        TranscriptPanel(transcript)
     }
 }
 
@@ -128,14 +135,16 @@ internal fun MeetingControls(
         else -> "Sincronizando a sala"
     }
     Text(displayState, style = MaterialTheme.typography.titleLarge)
-    Text(when {
-        speaking -> if (sensorNetwork) "Este microfone está transmitindo" else "Microfone ativo · sua vez de falar"
-        view.turn?.phase == "REVOKING" -> "Aguardando confirmação de parada"
-        view.turn?.phase == "OFFERED" -> "Aguardando prontidão do microfone"
-        speaker != null -> if (sensorNetwork) "Outro aparelho está transmitindo" else "Com a palavra: ${speaker.name}"
-        active -> if (sensorNetwork) "Aguardando microfone disponível" else "Sem orador"
-        else -> "Microfone desligado"
-    })
+    if (!sensorNetwork) {
+        Text(when {
+            speaking -> "Microfone ativo · sua vez de falar"
+            view.turn?.phase == "REVOKING" -> "Aguardando confirmação de parada"
+            view.turn?.phase == "OFFERED" -> "Aguardando prontidão do microfone"
+            speaker != null -> "Com a palavra: ${speaker.name}"
+            active -> "Sem orador"
+            else -> "Microfone desligado"
+        })
+    }
     if (coordinator) {
         when (view.state) {
             "WAITING" -> Button(onClick = { send("START", view, null) }, enabled = available) { Text("Iniciar reunião") }
