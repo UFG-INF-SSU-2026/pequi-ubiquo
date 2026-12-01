@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, ExitStack
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from http.client import HTTPSConnection
+from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from queue import Queue
 from threading import Event, Thread
@@ -32,7 +32,9 @@ from tower_control.control import RoomControl
 from tower_control.worker import RoomBroker
 from tower_intent.worker import RoomIntent
 from tower_intent.rules import classify
+from tower_minutes.history import History
 from tower_minutes.storage import Minutes, digest
+from tower_minutes.web import catalog_server
 from tower_minutes.worker import RoomMinutes
 from tower_stt.incremental import Word
 from tower_stt.model import LocalWhisper
@@ -196,6 +198,13 @@ class IngressTransportTests(PostgresFixture):
 
         with ExitStack() as stack:
             room, roles, coord, member, participant, store, folder = self.minutes_environment(stack)
+            participants = [(member, participant),
+                            self.acoustic_member(stack, room, "Bruno", "Lima"),
+                            self.acoustic_member(stack, room, "Clara", "Souza")]
+            clients = [(room, coord), *participants]
+            self.assertEqual(len({client["device_id"] for client, _ in clients}), 4)
+            for client, _ in participants:
+                self.assertNotIn("history_key", client)
             room_id = room["room_id"]
             control = RoomControl(store)
             adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
@@ -265,15 +274,51 @@ class IngressTransportTests(PostgresFixture):
             destination = folder / "ata-salva.pdf"
             self.assertEqual(refreshed.save(original, 1, destination), row["sha256"])
             self.assertEqual(digest(destination), row["sha256"])
+            with catalog_server(refreshed, ("127.0.0.1", 0)) as catalog:
+                thread = Thread(target=catalog.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    for path, content, disposition in (
+                        ("/", "text/html", None),
+                        (f"/ver/{original}/1.pdf", "application/pdf", "inline"),
+                        (f"/baixar/{original}/1.pdf", "application/pdf", "attachment"),
+                    ):
+                        with closing(HTTPConnection("127.0.0.1", catalog.server_port, timeout=5)) as connection:
+                            connection.request("GET", path)
+                            with connection.getresponse() as response:
+                                self.assertEqual(response.status, 200)
+                                self.assertEqual(response.headers.get_content_type(), content)
+                                body = response.read()
+                                if disposition:
+                                    self.assertTrue(response.headers["Content-Disposition"].startswith(disposition))
+                                    self.assertEqual(sha256(body).hexdigest(), row["sha256"])
+                                else:
+                                    self.assertIn(f"/baixar/{original}/1.pdf".encode(), body)
+                finally:
+                    catalog.shutdown()
+                    thread.join(timeout=5)
             pdf = PdfReader(destination)
             extracted = " ".join(" ".join(page.extract_text().split()) for page in pdf.pages)
             for expected in ("Registro completo", "Decidimos publicar o manual", "Ana Costa", "sexta-feira", "E0002"):
                 self.assertIn(expected, extracted)
             self.assertEqual(list(pdf.attachments), [])
-            messages = self.poll_control(member, participant)
-            ready = next(item for item in messages if item.get("command") == "MINUTES_STATUS" and item["status"] == "READY")
-            self.assertEqual(set(ready), {"schema_version", "message_id", "room_id", "timestamp_utc", "room_version",
-                                          "device_id", "command", "status", "complete"})
+            for client, connection in clients:
+                with self.subTest(device=client["device_id"]):
+                    ready = [item for item in self.poll_control(client, connection)
+                             if item.get("command") == "MINUTES_STATUS" and item["status"] == "READY"]
+                    self.assertEqual(len(ready), 1)
+                    self.assertEqual(ready[0]["device_id"], client["device_id"])
+                    self.assertTrue(ready[0]["complete"])
+                    fields = {"schema_version", "message_id", "room_id", "timestamp_utc",
+                              "room_version", "device_id", "command", "status", "complete"}
+                    if client is room:
+                        fields.add("reason")
+                        self.assertIsNone(ready[0]["reason"])
+                    self.assertEqual(set(ready[0]), fields)
+            history = History(refreshed, self.service.secret)
+            export = folder / "ata-historico.pdf"
+            self.assertEqual(history.save(room["history_key"], original, 1, export), row["sha256"])
+            self.assertEqual(digest(export), row["sha256"])
             room_identity = (self.directory / "stt-speaker.crt", self.directory / "stt-speaker.key")
             status, denied = self.request(f"/v2/rooms/{room_id}/minutes", {}, room_identity)
             self.assertEqual((status, denied["code"]), (404, "ROUTE_UNKNOWN"))
@@ -869,6 +914,8 @@ class IngressTransportTests(PostgresFixture):
         self.assertEqual(status, 201, room.get("code"))
         self.assertEqual(room["role"], "COORDINATOR")
         self.assertTrue(code != room["join_key"], "A chave da sala deve ser independente do pareamento")
+        self.assertRegex(room["history_key"], f"^{room['room_id']}[.][0-9a-f]{{32}}$")
+        self.assertNotEqual(room["history_key"].split(".")[1], room["join_key"])
         self.assertTrue(self.request("/v2/rooms", profile, paired_files, "room") == (201, room),
                         "A repetição deve devolver a mesma sala")
 
@@ -889,6 +936,7 @@ class IngressTransportTests(PostgresFixture):
         status, joined = self.request(path, join_body, request_id="join")
         self.assertEqual(status, 201, joined.get("code"))
         self.assertEqual(joined["role"], "PARTICIPANT")
+        self.assertNotIn("history_key", joined)
         participant_session = self.install_issued("participant", joined, participant)
         rogue = test_authority().issue("tower-device-" + joined["device_id"], participant.public_key(),
                                        datetime.now(timezone.utc))
@@ -907,6 +955,162 @@ class IngressTransportTests(PostgresFixture):
                 conn.close()
         with self.assertRaises(pika.exceptions.AMQPConnectionError):
             open_connection("127.0.0.1", self.broker_port, room["vhost"], self.ca, participant_session)
+
+    def test_sensor_room_pairs_and_joins_without_a_profile(self):
+        host = ec.generate_private_key(ec.SECP256R1())
+        notice = {"csr_pem": client_csr(host), "capture_notice_acknowledged": True}
+        status, paired = self.request("/v3/host/pair", {**notice, "pairing_code": self.service.new_pairing_code()})
+        self.assertEqual(status, 201, paired)
+        credential = self.install_issued("sensor-pair", paired, host)
+        self.assertEqual(self.request("/v3/rooms", {**notice, "duration_seconds": 0}, credential, "sensor-room")[0], 400)
+        request = {**notice, "duration_seconds": 120}
+        status, room = self.request("/v3/rooms", request, credential, "sensor-room")
+        self.assertEqual(status, 201, room)
+        self.assertRegex(room["join_key"], r"^[0-9]{6}$")
+        self.assertEqual(self.request("/v3/rooms", request, credential, "sensor-room"), (201, room))
+
+        for index in range(3):
+            member = ec.generate_private_key(ec.SECP256R1())
+            request = {**notice, "csr_pem": client_csr(member), "join_code": room["join_key"]}
+            status, joined = self.request("/v3/rooms/join", request, request_id=f"sensor-member-{index}")
+            self.assertEqual(status, 201, joined)
+            self.assertEqual(joined["room_id"], room["room_id"])
+            self.assertEqual(joined["role"], "PARTICIPANT")
+            self.assertNotIn("history_key", joined)
+            device = self.install_issued(f"sensor-member-{index}", joined, member)
+            with closing(open_connection("127.0.0.1", self.broker_port, room["vhost"], self.ca, device)) as connection:
+                self.assertTrue(connection.is_open)
+        with self.service._connect() as conn:
+            names = conn.execute("SELECT full_name FROM participants WHERE room_id=%s", (room["room_id"],)).fetchall()
+        self.assertEqual(names, [{"full_name": None}] * 4)
+
+    def test_sensor_timer_counts_only_active_time_and_revokes_the_join_code(self):
+        key = ec.generate_private_key(ec.SECP256R1())
+        notice = {"csr_pem": client_csr(key), "capture_notice_acknowledged": True}
+        status, paired = self.request("/v3/host/pair", {**notice, "pairing_code": self.service.new_pairing_code()})
+        self.assertEqual(status, 201, paired)
+        credential = self.install_issued("sensor-clock", paired, key)
+        status, room = self.request("/v3/rooms", {**notice, "duration_seconds": 2}, credential, "sensor-clock")
+        self.assertEqual(status, 201, room)
+        now = datetime.now(timezone.utc)
+        control = RoomControl(Store(self.dsn), clock=lambda: now)
+        rid, host = room["room_id"], room["device_id"]
+
+        def send(route, **fields):
+            return control.receive(rid, host, route, {"schema_version": 2, "room_id": rid,
+                                                       "message_id": uuid4().hex, **fields})
+
+        def command(action):
+            return send("room.command", action=action, expected_room_version=control.snapshot(rid)["room_version"])
+
+        def present():
+            self.assertEqual(send("device.heartbeat", session_id="host", available=True), "ACCEPTED")
+
+        def revoked():
+            turn = control.snapshot(rid)["turn"]
+            self.assertEqual(send("device.ack", ack="ACK_REVOKED", turn_id=turn["turn_id"],
+                                  token_version=turn["token_version"], correlation_id=turn["revoke_message_id"]), "ACCEPTED")
+
+        present()
+        self.assertEqual(command("START"), "ACCEPTED")
+        self.assertEqual(command("CONFIRM_VOICE"), "REJECTED")
+        now += timedelta(seconds=1)
+        self.assertEqual(command("PAUSE"), "ACCEPTED")
+        revoked()
+        now += timedelta(seconds=20)
+        control.tick(rid)
+        self.assertEqual(control.snapshot(rid)["state"], "PAUSED")
+        present()
+        self.assertEqual(command("RESUME"), "ACCEPTED")
+        now += timedelta(seconds=1)
+        control.tick(rid)
+        self.assertEqual(control.snapshot(rid)["state"], "FINALIZING")
+        revoked()
+        control.tick(rid)
+        with self.service._connect() as conn:
+            result = conn.execute("SELECT ended_by,stage FROM room_finalizations WHERE room_id=%s", (rid,)).fetchone()
+            self.assertEqual(result, {"ended_by": "TIMER", "stage": "BUILDING"})
+            self.assertIsNone(conn.execute("SELECT join_code FROM sensor_rooms WHERE room_id=%s", (rid,)).fetchone()["join_code"])
+
+    def test_member_queue_is_visible_only_after_broker_provisioning(self):
+        with ExitStack() as stack:
+            room, _, _ = self.stt_room(stack)
+            control = RoomControl(Store(self.dsn))
+            seen_while_pending = []
+            provision = self.service.sync_broker
+
+            def before_provisioning(change):
+                seen_while_pending.extend(item["device_id"] for item in control.snapshot(room["room_id"])["members"])
+                provision(change)
+
+            with patch.object(self.service, "sync_broker", side_effect=before_provisioning):
+                member, _ = self.acoustic_member(stack, room, "Sensor", "Bancada")
+            self.assertEqual(seen_while_pending, [room["device_id"]])
+            self.assertEqual({item["device_id"] for item in control.snapshot(room["room_id"])["members"]},
+                             {room["device_id"], member["device_id"]})
+
+    def test_sensor_source_switches_after_three_quality_windows_through_rabbitmq(self):
+        with ExitStack() as stack:
+            host_key = ec.generate_private_key(ec.SECP256R1())
+            notice = {"csr_pem": client_csr(host_key), "capture_notice_acknowledged": True}
+            status, paired = self.request("/v3/host/pair", {**notice, "pairing_code": self.service.new_pairing_code()})
+            self.assertEqual(status, 201, paired)
+            status, room = self.request("/v3/rooms", notice, self.install_issued("switch-pair", paired, host_key), uuid4().hex)
+            self.assertEqual(status, 201, room)
+            key = ec.generate_private_key(ec.SECP256R1())
+            member_body = {**notice, "csr_pem": client_csr(key), "join_code": room["join_key"]}
+            status, member = self.request("/v3/rooms/join", member_body, request_id=uuid4().hex)
+            self.assertEqual(status, 201, member)
+            rid = room["room_id"]
+
+            def connect(credential):
+                return stack.enter_context(open_connection("127.0.0.1", self.broker_port, rid, self.ca, credential))
+
+            roles = []
+            for role in ("validator", "orchestrator"):
+                private = ec.generate_private_key(ec.SECP256R1())
+                cert = self.authority.issue(f"tower-svc-{role}", private.public_key(), datetime.now(timezone.utc))
+                roles.append(connect(self.write_credential(f"switch-{role}", cert, private)))
+            devices = tuple(item["device_id"] for item in (room, member))
+            ports = [publisher(connect(self.install_issued(f"switch-{index}", item, credential)).channel())
+                     for index, (item, credential) in enumerate(((room, host_key), (member, key)))]
+            now = datetime.now(timezone.utc)
+            control = RoomControl(Store(self.dsn), clock=lambda: now)
+            adapter = RoomBroker(control, rid, *roles)
+
+            def send(device, route, **fields):
+                return control.receive(rid, device, route, {"schema_version": 2, "room_id": rid,
+                                                            "message_id": uuid4().hex, **fields})
+
+            for device in devices:
+                self.assertEqual(send(device, "device.heartbeat", session_id=device, available=True), "ACCEPTED")
+            before = control.snapshot(rid)
+            self.assertEqual(send(devices[0], "room.command", action="START", expected_room_version=before["room_version"]),
+                             "ACCEPTED")
+            turn = control.snapshot(rid)["turn"]
+            self.assertEqual(send(devices[0], "device.ack", ack="ACK_ACTIVE", turn_id=turn["turn_id"],
+                                  token_version=turn["token_version"], correlation_id=turn["grant_message_id"]), "ACCEPTED")
+            version = control.snapshot(rid)["room_version"]
+            for window in range(3, 6):
+                now += timedelta(seconds=3 if window == 3 else 1)
+                for index, device in enumerate(devices):
+                    heartbeat = {"turn_id": turn["turn_id"], "token_version": turn["token_version"]} if index == 0 else {}
+                    send(device, "device.heartbeat", session_id=device, available=True, **heartbeat)
+                    identifier = uuid4().hex
+                    candidate = {"schema_version": 3, "room_id": rid, "device_id": device, "session_id": device,
+                                 "message_id": identifier, "timestamp_utc": now.isoformat(), "room_version": version,
+                                 "sample_seq": window, "sensor_mode": "PASSIVE_SENSING" if index else "ACTIVE_CAPTURE",
+                                 "used_in_minutes": False, "voice_activity_detected": True, "rms_dbfs": -18,
+                                 "snr_db": 25 if index else 10, "clipped_fraction": 0.0}
+                    ports[index](f"tower.ingress.{device}", "sensing.ambient", json.dumps(candidate).encode(), identifier)
+                adapter.next_tick = 0
+                adapter.step()
+                observed = control.snapshot(rid)["turn"]
+                self.assertEqual(observed["phase"], "CURRENT" if window < 5 else "REVOKING")
+            self.assertEqual(send(devices[0], "device.ack", ack="ACK_REVOKED", turn_id=turn["turn_id"],
+                                  token_version=turn["token_version"], correlation_id=observed["revoke_message_id"]),
+                             "ACCEPTED")
+            self.assertEqual(control.snapshot(rid)["turn"]["device_id"], devices[1])
 
     @unittest.skipUnless(os.environ.get("TOWER_ANDROID_TEST_SERIAL"), "Bancada Android é opcional nesta suíte")
     def test_android_keystore_certificate_connects_to_rabbitmq(self):

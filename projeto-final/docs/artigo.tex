@@ -1,0 +1,149 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+
+\title{Tower AI: coordenação de fala e registro local de reuniões}
+\author{Thiago Nascente, Samuel Machado, Moisés Protázio e Vinícius Benevides\\
+Instituto de Informática, Universidade Federal de Goiás}
+\date{Novembro de 2026}
+
+\begin{document}
+\maketitle
+\begin{center}
+\textbf{Versão de trabalho para o aceite em sala}
+\end{center}
+
+\begin{abstract}
+Tower AI coordena a palavra em reuniões presenciais com aplicações Android e
+gera uma ata no computador de processamento. Um telefone por vez envia áudio.
+Os demais podem enviar observações acústicas agregadas, que ajudam a identificar
+possíveis falhas de captação. A autoridade sobre a sessão usa mensageria local,
+controle por identidade e armazenamento durável. Os modelos de transcrição e
+geração executam na rede da sala. Testes em bancada verificaram reentrega após
+reinício, exclusão mútua entre comandos concorrentes e recuperação de atas
+versionadas. O aceite com quatro aparelhos na LAN e a WAN desligada está
+pendente.
+\end{abstract}
+
+\section{Introdução}
+
+Reuniões presenciais produzem decisões, encaminhamentos e compromissos que o
+grupo precisa recuperar depois. O registro contínuo também exige controlar
+quem pode captar a fala, dar visibilidade ao estado do microfone e definir
+por quanto tempo guardar o material. O Tower AI explora esse problema em uma
+sala com quatro celulares Android e dois computadores.
+
+O Marco 4 já processava áudio e estimativa de presença no ambiente, gerava uma
+ata e recuperava os dados após reinício. O grupo relatou que o feedback da
+disciplina apontou distância entre a proposta construída ao longo dos marcos
+e o fluxo da entrega final. A versão v2.3 torna observáveis a transferência
+da palavra entre participantes, o efeito do sensoriamento distribuído e a
+resposta no celular. Reutiliza a captura Android, os modelos locais e a
+geração de PDF. O DEARS v2.3 contém a matriz de requisitos, o relato do
+feedback e os critérios oficiais de avaliação.
+
+\section{Arquitetura e fluxo}
+
+O computador dedicado ao RabbitMQ troca mensagens com o processamento e os
+celulares por AMQPS. O computador de processamento executa o ingresso HTTPS,
+o orquestrador, o PostgreSQL e os modelos. O ingresso provisiona a identidade
+de cada dispositivo, mediante pareamento do coordenador ou chave de ingresso
+da sala. O certificado do dispositivo autoriza somente os recursos
+necessários ao seu papel. As chaves privadas dos dispositivos são geradas
+no Android Keystore.
+
+O orquestrador registra a versão vigente da sala e controla a concessão de
+fala. Comandos pela tela e intenções extraídas da fala passam por essa
+autoridade. Cada transição revalida a origem, o destino e a versão. A
+concessão ao novo titular depende da confirmação de prontidão do microfone.
+Uma intenção com nome incompleto ou ambíguo pode abrir uma seleção privada
+no aparelho do titular. A exclusão mútua impede dois titulares simultâneos.
+
+O titular envia áudio em quadros com sequência. Os aparelhos passivos
+calculam observações acústicas locais. Sinais recentes de dois aparelhos, em
+conjunto com silêncio contínuo na captura ativa, podem indicar ao coordenador
+uma possível falha de captação. O reconhecedor Whisper large-v3-turbo fornece
+hipóteses incrementais. Os segmentos finais persistidos são usados na
+geração da ata.
+
+\section{Durabilidade, revisão e retenção}
+
+O PostgreSQL registra a identidade dos eventos admitidos e mantém a fila
+transacional de publicação. Com isso, a publicação pode ser retomada após
+uma interrupção entre a gravação e o envio. Identificadores de quadros,
+segmentos e comandos permitem reconhecer reentregas. No encerramento,
+o orquestrador aguarda o recibo durável dos turnos ou registra uma lacuna.
+Quando a ata é parcial, é exigida autorização explícita do coordenador.
+
+A aplicação de processamento apresenta a ata e as versões de correção.
+O coordenador usa uma chave própria da reunião para abrir seu histórico.
+Cada correção é publicada como novo PDF com autoria, vínculo à versão
+anterior e SHA-256. A geração parte do PDF anterior verificado. As versões
+publicadas preservam seus arquivos e hashes até o vencimento.
+
+Após o encerramento, o áudio e a telemetria têm limite de um dia, a
+transcrição separada de sete dias e os PDFs de noventa dias. O texto
+incorporado ao PDF segue o prazo do próprio documento, preservando o
+original publicado. A telemetria passiva circula em fila de curta duração.
+O controle de cópias exportadas, backups e filas de falha integra a
+operação da sala.
+
+\section{Método de avaliação}
+
+A avaliação combina cenários automatizados com ensaio na LAN da sala.
+Os testes de bancada usam dados de ensaio, relógios controlados e
+contêineres descartáveis. As verificações físicas previstas usam quatro
+Androids, um computador para o broker e um para o processamento, com a WAN
+desligada. O roteiro cobre ingresso, transferência de fala, contexto,
+reconexão, encerramento, salvamento local e recuperação da ata.
+
+No ensaio físico, as latências de transcrição e de transferência de
+palavra serão acompanhadas de tamanho da amostra, condição da rede e
+incerteza de relógio. A comparação de desempenho separará a LAN saudável
+da recuperação após falha. O registro incluirá o build e os hashes dos
+artefatos, além dos equipamentos, backlog, uso de CPU, GPU, VRAM e bateria.
+
+\section{Resultados de bancada}
+
+Em 30 de novembro de 2026, o processamento foi testado em Windows x64 com
+PostgreSQL 18.7 e RabbitMQ 4.4.1 em contêineres. Na cópia de trabalho
+baseada em \texttt{d975e41}, os 44 casos passaram somando a suíte com
+Android emulado e Whisper local e a execução separada com Qwen.
+Em loopback com Android emulado, três repetições da mesma fala sintética
+apresentaram p95 de 2,454 s até a primeira parcial. Nas 36 parciais
+seguintes, o p95 até a exibição foi de 381 ms. O caso de reinício do broker
+observou a reentrega de uma publicação persistente sem ACK. O teste
+concorrente observou uma única transição aceita quando PAUSE e END usavam
+a mesma versão da sala.
+
+O teste de histórico verificou a rejeição de uma publicação com chave de
+outra sala, a preservação das páginas e do SHA-256 original, a restauração
+em banco e pasta distintos e o descarte por categoria. O APK e o APK de
+instrumentação compilaram com Gradle offline. Passaram oito testes JVM
+e oito testes instrumentados em Android 15 emulado. O modelo Qwen2.5-7B
+em CPU gerou uma ata a partir de uma pauta fictícia com evidências
+verificadas. O ADB listou apenas os dois emuladores iniciados para o ensaio.
+O aceite integrado e as medições de captação e desempenho na sala
+continuam pendentes.
+
+\section{Rastreabilidade do feedback}
+
+A coordenação entre aparelhos é avaliada por AC02--AC04, que observam
+exclusão mútua e transferência pela tela e pela fala. O efeito do
+sensoriamento distribuído é avaliado por AC06 e AC10, que tratam de
+alertas, latência e disponibilidade. A continuidade após falhas e
+a operação local são avaliadas por AC07--AC09 e AC11, que tratam de
+persistência, recuperação e funcionamento com WAN desligada. A tabela
+de execução do TF-15 liga esses critérios às evidências coletadas na
+versão candidata.
+
+\section{Limites da avaliação}
+
+Os testes de bancada demonstram comportamento sob entradas controladas.
+A taxa de falsos alertas, a qualidade de reconhecimento com as vozes do
+grupo e a latência ponta a ponta exigem as medições previstas na LAN.
+A versão de submissão deste artigo deve incorporar os resultados por
+cenário, o inventário efetivo e as limitações observadas durante o ensaio.
+
+\end{document}

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from hashlib import file_digest
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -27,7 +28,8 @@ def artifact_path(root, relative):
 
 
 def artifact_root():
-    return Path(__file__).resolve().parents[2] / "dados" / "atas"
+    default = Path(__file__).resolve().parents[2] / "dados" / "atas"
+    return Path(os.environ.get("TOWER_MINUTES_DIR", default))
 
 
 class Minutes:
@@ -106,23 +108,26 @@ class Minutes:
             RoomTransaction(conn, room).enqueue(identifier, RESULT_EXCHANGE,
                                                 "minutes.completed" if ready else "minutes.failed", result)
 
-    def available(self, snapshot=None, version=None):
+    def available(self, snapshot=None, version=None, *, cutoff=None):
         with self.store.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
             return cursor.execute(
                 """SELECT p.snapshot_id,p.version,p.local_path,p.sha256,m.complete,s.metadata,r.room_id,p.created_at
                    FROM pdf_artifacts p JOIN minutes_versions m USING (snapshot_id,version)
                    JOIN transcript_snapshots s USING (snapshot_id) JOIN rooms r USING (room_id)
                    WHERE m.status='READY' AND r.state='CLOSED' AND s.metadata IS NOT NULL
+                     AND p.expired_at IS NULL AND (%s::timestamptz IS NULL OR r.ended_at>%s)
                      AND (%s::text IS NULL OR p.snapshot_id=%s) AND (%s::integer IS NULL OR p.version=%s)
                    ORDER BY p.created_at DESC,p.snapshot_id,p.version DESC""",
-                (snapshot, snapshot, version, version),
+                (cutoff, cutoff, snapshot, snapshot, version, version),
             ).fetchall()
 
     def save(self, snapshot, version, destination):
         available = self.available(snapshot, version)
         if not available:
             raise ValueError("A ata ainda não está disponível para salvar")
-        record = available[0]
+        return self.copy_artifact(available[0], destination)
+
+    def copy_artifact(self, record, destination):
         source = artifact_path(self.directory, record["local_path"])
         destination = Path(destination)
         if (not destination.is_absolute() or destination.suffix.casefold() != ".pdf"

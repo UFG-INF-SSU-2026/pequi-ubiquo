@@ -2,6 +2,8 @@
 
 RF01–RF21 do [DEARS v2.3 local, § 3.1](dears/DEARS-v2.3.md). Os identificadores ligam [implementação](tickets/README.md) e [aceite](testes-e-evidencias.md).
 
+Os requisitos para salas v3 e sua relação com estes identificadores constam na [arquitetura da rede de sensores](rede-sensores-v3.md).
+
 | ID | Requisito | Critério observável |
 | --- | --- | --- |
 | RF01 | Criação da sala e ingresso | Coordenador com perfil completo obtém autorização por código presencial de uso único. A sala gera chave distinta para participantes com identidade individual. |

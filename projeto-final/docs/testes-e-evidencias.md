@@ -229,6 +229,66 @@ adb -s emulator-5564 shell am instrument -w -e class br.ufg.towerai.AcousticCont
 
 Os exemplos usam dados fictícios e ficam no diretório local ignorado pelo Git. A validação com quatro celulares físicos e dois computadores na LAN da sala sem internet segue no TF-15. [TF-12](tickets/TF-12-dreno-e-ata.md) · [TF-15](tickets/TF-15-aceite-e-entrega.md)
 
+### Verificação dos TF-13 e TF-14
+
+Em 30/11/2026, a bancada Windows x64 usou o workspace sobre `d975e41`, PostgreSQL 18.7 e RabbitMQ 4.4.1 em Docker descartável. A suíte ampliada com dois Androids emulados e Whisper local aprovou 43 dos 44 casos em 156,063 s. O caso restante, que exige o Qwen local, passou na execução separada do arquivo de testes de ata, com quatro casos em 39,880 s.
+
+| Evidência | Resultado observado |
+| --- | --- |
+| TA13 | Três testes passaram. A chave da sala A recusou a publicação do snapshot da sala B. A versão 2 preservou as páginas da primeira e registrou o hash anterior. O reinício do PostgreSQL e a restauração em outro banco e diretório preservaram o SHA-256. Com relógio controlado, o PCM expirou no primeiro dia, o texto separado no sétimo e os PDFs no nonagésimo. O estado expirado continuou visível com seu hash. [Teste](../processamento/tests/test_history.py) · [TF-13](tickets/TF-13-historico-e-retencao.md) |
+| TA14 em bancada | O teste de broker passou em 26,954 s e confirmou a reentrega após reinício de publicação persistente ainda sem ACK. O teste concorrente confirmou que PAUSE e END sobre a mesma versão aceitam uma transição e rejeitam a obsoleta. Em loopback com Android emulado, o p95 foi de 2,454 s até a primeira parcial (3 repetições) e de 381 ms para exibição contínua (36 parciais). [Teste de turno](../processamento/tests/test_turn_control.py) · [TF-14](tickets/TF-14-recuperacao-e-medicao.md) |
+| Preparação do TA15 | O Gradle compilou os APKs de depuração e instrumentação offline. Passaram oito testes JVM e oito testes instrumentados em Android 15 emulado, estes em 15,502 s. O Qwen2.5-7B em CPU gerou a ata de teste e passou na verificação de evidências. O ADB listou apenas os dois emuladores iniciados para o ensaio. O SHA-256 do APK de depuração foi `0C07E2EF318755F5FF7EAB24B46D6CAC082B47D38B56968114AB4C73F06F15F7`. [TF-15](tickets/TF-15-aceite-e-entrega.md) |
+
+```powershell
+# Em projeto-final/processamento, com as dependências do módulo, Docker e OpenSSL
+python -B -m unittest discover -s tests -v
+# Em projeto-final/mobile, com o SDK e o JDK configurados
+.\gradlew.bat --offline --no-daemon assembleDebug testDebugUnitTest assembleDebugAndroidTest
+adb devices -l
+```
+
+Para repetir a execução ampliada, configure os dois emuladores e o checkpoint local conforme os ensaios dos TF-09 e TF-10 acima. A execução de ata com Qwen usa a variável e o comando do TF-12.
+
+### Ensaio com quatro clientes simulados
+
+Em 30/11/2026, o Codex ampliou e executou a integração em Windows sobre a base `d975e41` com alterações locais. Um coordenador e três participantes Python ingressaram por HTTPS e receberam certificados distintos. Com RabbitMQ 4.4.1 e PostgreSQL 18.7 descartáveis e conexões locais, o teste enviou PCM sintético, injetou uma falha no renderizador e verificou a nova tentativa sobre o mesmo snapshot. Cada cliente recebeu uma única confirmação de ata completa. As respostas de ingresso dos participantes omitiram a chave do histórico. A exportação autorizada pelo histórico preservou o SHA-256 do PDF original. O decodificador e o modelo de geração usaram saídas controladas nesta rodada. [Teste de integração](../processamento/tests/test_ingress_transport.py)
+
+Para repetir, use `python -B ensaiar.py bancada` em `projeto-final` com o ambiente do processamento configurado. Para executar apenas esse cenário, use `python -B -m unittest discover -s tests -p test_ingress_transport.py -k minutes_wait_for_all_drains -v` dentro de `processamento`. A prova cobre partes de AC01, AC07 e AC08. Microfones, Wi-Fi, desempenho na LAN e o fluxo com a WAN desligada seguem na rodada física. [TF-15](tickets/TF-15-aceite-e-entrega.md)
+
+A rodada de regressão passou em Q0, em 46 casos do processamento e no teste de reentrega do broker. Cinco casos opcionais que dependem de emuladores ou modelos locais ficaram fora desta rodada. O relatório e os logs ficaram no diretório local `dados/ensaios/bancada-1796077362285530600/`.
+
+### Alpha com um coordenador
+
+O Codex empacotou a versão `0.1.0-alpha.1` sobre a base `d975e41` com alterações locais. Os instaladores Windows foram executados em pastas de ensaio. Com PostgreSQL e RabbitMQ iniciados a partir da instalação, o APK instrumentado em Android 15 emulado pareou, criou a sala por HTTPS, conectou por AMQPS, começou a captar e pausou. O banco ficou com uma sala pausada, um dispositivo e três frames admitidos. O teste usou loopback com ADB reverse. Os logs ficaram localmente em `dados/ensaios/alpha-1796078156448776900/`.
+
+No Ubuntu 26.04 do WSL, os dois `.deb` foram extraídos e seus comandos geraram e importaram a configuração TLS. O WSL estava sem acesso integrado ao daemon Docker e o fluxo completo desta rodada foi executado no Windows. Transcrição, geração de PDF e teste físico em LAN seguem os roteiros próprios. [Guia dos instaladores](../release/README.md)
+
+O Codex regenerou os dois instaladores Windows da alpha com atalhos na área de trabalho e uma opção marcada por padrão para abrir o terminal ao concluir. Em cópias de ensaio com identificadores próprios, a instalação silenciosa criou ambos os atalhos e a reinstalação os recriou após a remoção. O comando de cada atalho exibiu `configurar` e `subir`, e os desinstaladores removeram os atalhos de ensaio. Os logs estão em `dados/ensaios/atalhos-windows/`. O ensaio silencioso não aciona a abertura ao concluir o assistente gráfico.
+
+O Codex acrescentou `sala-local` ao instalador Windows do Processamento para a bancada de um PC do TF-15, com foco no preparo de AC01 e nos requisitos RNF01 e RNF06. A cópia de ensaio instalou o atalho que invoca o modo local. Em duas rodadas com Docker Desktop em modo Linux, o assistente selecionou o IPv4 Ethernet, verificou TLS na administração do broker e no ingresso, gerou o código de seis dígitos e separou `ca.crt` para o celular. RabbitMQ e PostgreSQL ficaram saudáveis. Ctrl+Break encerrou os serviços, preservou os volumes e a segunda rodada reutilizou a mesma CA. Os registros estão em `dados/ensaios/sala-local-1796079117655423600/`. O preparo usou as imagens existentes no Docker. Esta rodada não verificou a conexão a partir de um Android físico.
+
+Em um teste posterior com um coordenador, uma reunião já encerrada ficou no dreno quando o Whisper retomou a captura persistida. O Codex corrigiu o avanço de janelas cheias durante o dreno e conferiu que elas continuam revisáveis durante a captação. Com Whisper e Qwen executados localmente, a sala chegou a `CLOSED`, a ata ficou `READY` e o SHA-256 do PDF em disco conferiu com o banco. A suíte do processamento executou 51 testes, com 5 opcionais pulados. A exportação pela tela de histórico ficou para o coordenador com a chave da ata.
+
+Em novo ensaio no Windows, a cópia isolada do instalador do Processamento criou o atalho da sala local. O comando do atalho iniciou RabbitMQ, PostgreSQL, Whisper e Qwen antes de liberar o pareamento. Um coordenador simulado pareou via HTTPS, enviou fala sintética em português por AMQPS e encerrou a reunião. O Whisper gravou um segmento final e o histórico exportou o PDF com a chave do coordenador. O SHA-256 conferiu com o banco. Os logs estão em `dados/ensaios/sala-ia-1796080751160538000/`. A instalação das dependências também passou em um ambiente Python 3.14 novo. Este ensaio usou modelos locais e loopback.
+
+### Registro documental da auditoria de 30/11/2026
+
+O Codex formalizou as oito pendências relatadas pelo responsável e vinculou os itens aos requisitos e aos cenários de aceite do acervo. No workspace Windows sobre `d975e41`, com Python 3.14.6, `python -B projeto-final/docs/verificar_acervo.py` passou antes e depois da edição. Os comportamentos relatados ficam para verificação na próxima sessão. [Auditoria para a próxima sessão](auditoria-proxima-sessao.md)
+
+O Codex registrou a proposta de arquitetura e sua rastreabilidade com os oito pontos e os contratos atuais. No workspace Windows sobre `d975e41`, o mesmo comando Q0 passou antes e depois da revisão documental. A viabilidade da seleção automática e os resultados da auditoria serão registrados após o ensaio. [Proposta de rede de sensores acústicos](proposta-rede-sensores-acusticos.md)
+
+O Codex organizou o desenvolvimento e o empacotamento em sete etapas com critérios de verificação. No workspace Windows sobre `d975e41`, Q0 passou antes e depois de registrar o plano. O relatório da execução reunirá as evidências de cada etapa e os pacotes gerados. [Plano de implementação](plano-implementacao-rede-sensores-acusticos.md)
+
+O Codex implementou a arquitetura v3 sobre a base `d975e41` com as alterações de trabalho existentes. A rodada final do processamento registrou 57 casos, com cinco pulados, e a prova de troca via RabbitMQ passou separadamente. O APK e o instalador Windows 0.2.0-alpha.1 foram gerados. O relatório registra os oito pontos, a limitação do áudio virtual passivo e os hashes dos artefatos. [Relatório de implementação e ensaio](relatorio-ensaio-auditoria.md)
+
+### Correção da consulta a PDFs no instalador · 01/12/2026
+
+Na instalação Windows 0.2.0-alpha.1, o catálogo retornava HTTP 200 na lista e HTTP 404 ao abrir ou baixar uma ata. O gerador gravava os PDFs na pasta indicada por `TOWER_MINUTES_DIR`, enquanto o catálogo usava a pasta padrão baseada no caminho do módulo. O Codex centralizou a escolha da pasta no código compartilhado pelo gerador, pelo catálogo e pela aplicação local. A regressão `test_minutes_web.py` falhou antes da mudança e passou depois. O teste integrado `minutes_wait_for_all_drains_and_retry` também passou. RF14, RF16, AC07, AC08 e TA13.
+
+O pacote Windows foi gerado com `python -B release/empacotar.py --componente processamento --sem-apk`. Após instalar o Processamento 0.2.0-alpha.2 e iniciá-lo pelo atalho normal, as duas rotas da mesma ata retornaram HTTP 200 com `application/pdf`. O SHA-256 das duas respostas coincidiu com o PDF original, cujo hash permaneceu igual após a atualização. [Guia da alpha](../release/README.md)
+
+No mesmo workspace, o Codex retirou **Tópicos discutidos** do modelo de impressão das próximas atas e aplicou o arquivo verificado à instalação local. Uma amostra com o mesmo trecho no resumo e nos tópicos foi gerada pelo ReportLab, conferida por extração de texto e renderizada com `pdftoppm`. O PDF exibe **Resumo executivo**, **Decisões**, **Plano de ação** e **Evidências da transcrição**. A suíte `test_minutes.py` teve três testes aprovados e o ensaio opcional de Qwen foi pulado. RF08, AC07 e TA12.
+
 ## Cenários de aceite do projeto final
 
 Os cenários estão **planejados**. Cada ticket pode exercitar uma parte com testes de domínio, contrato ou integração antes do ensaio completo. Registrar versão, host, versões do Android, relógio de medição, parâmetros, ações, resultados e links de evidência.
@@ -248,6 +308,25 @@ Os cenários estão **planejados**. Cada ticket pode exercitar uma parte com tes
 | AC11 | Fluxo integrado sem internet | Usar quatro Androids, computador RabbitMQ e computador de processamento na mesma LAN. Desligar WAN antes do início. Com modelos e certificados preparados, executar do pareamento até leitura do histórico e salvamento local do PDF. |
 
 ### Preparação e ordem do ensaio integrado
+
+O executor [ensaiar.py](../ensaiar.py) roda as regressões de bancada ou guia o ensaio com os equipamentos da sala. Em ambos os modos ele registra revisão, estado do workspace e resultado em um diretório próprio sob `projeto-final/dados/ensaios`. O modo sala grava o relatório após cada cenário. Os exemplos abaixo partem da raiz Git.
+
+```powershell
+# Com as dependências de processamento, Docker e OpenSSL já preparados
+python -B projeto-final/ensaiar.py bancada
+# Inclui compilação offline e testes JVM, com o SDK e o JDK configurados
+python -B projeto-final/ensaiar.py bancada --android
+# Os IPs e seriais abaixo são exemplos. Informe o coordenador primeiro.
+python -B projeto-final/ensaiar.py sala tf14 --serial coord p1 p2 p3 --ingresso 192.168.1.10:8443 --broker 192.168.1.11:5671 --apk projeto-final/mobile/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Use `sala tf15` para guiar os onze casos da versão candidata. Forneça o caminho do ADB em `--adb` se ele estiver fora do PATH, e repita `--modelo` para cada arquivo de peso da revisão. Prepare o APK instalado, os serviços, os certificados e a coleta de séries antes da rodada. O roteiro consulta os quatro aparelhos pelo ADB e bloqueia emuladores e redirecionamentos `adb reverse` nas portas do ensaio. A sondagem TCP parte do computador que executa o roteiro. A confirmação do TLS no APK e da topologia sem WAN vem das evidências do cenário.
+
+Nos passos de desempenho, apresente um CSV UTF-8 com cabeçalho `condicao,metrica,valor_ms` e uma amostra por linha, usando ponto decimal. Use `lan_saudavel` e as métricas `primeira_parcial`, `parcial_continua`, `handoff` e `broker`. Identifique as rodadas sob falha com condições próprias, como `queda_wifi`. O roteiro calcula distribuições por condição e verifica os limites para a LAN saudável. O CSV é preparado a partir da instrumentação e da coleta do ensaio. Registre junto à evidência os relógios, os intervalos medidos e as séries de CPU, GPU, VRAM e fila. O roteiro consulta a bateria no início e no fim. Registre se os aparelhos estiveram ligados por USB durante a medição.
+
+O operador executa as ações físicas, inclusive o corte de WAN e de Wi-Fi, a reprodução da fala, os reinícios e a inspeção da ata. O roteiro guarda a observação e a referência da evidência por etapa. Para aprovar AC07 e AC08, confira os hashes do PDF exportado e reexportado após reinício. O código de saída é 0 para a rodada aprovada, 1 para reprovação ou falha na suíte de bancada e 2 para pendência ou interrupção do ensaio. [Estratégia de testes](testes-automatizados.md)
+
+Em 30/11/2026, `python -B projeto-final/ensaiar.py bancada --android` terminou com código 0 no workspace sobre `d975e41`. Q0 passou. Em processamento, passaram 46 casos, incluindo os sete do executor, e cinco opcionais foram pulados nesta rodada. O teste de reentrega do broker passou. O Gradle offline aprovou a compilação e a tarefa de testes JVM. Os logs e os códigos de saída estão em `projeto-final/dados/ensaios/bancada-1796076873582390100`. O ADB não registrou celulares físicos, e o modo sala gerou relatório de interrupção com código 2.
 
 1. Registrar a revisão candidata, os equipamentos, a origem e a versão dos modelos e a configuração da LAN. Validar os SANs dos dois computadores. Desligar a saída para a internet.
 2. Ingressar quatro aparelhos, iniciar e passar a palavra por voz. Executar a ambiguidade e a escolha no celular correto. Mostrar cancelamento do seletor e troca manual.

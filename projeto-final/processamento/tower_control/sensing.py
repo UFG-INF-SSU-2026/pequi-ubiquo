@@ -14,6 +14,7 @@ FIELDS = {
     "schema_version", "room_id", "device_id", "message_id", "session_id", "sensor_mode", "rms_dbfs",
     "voice_activity_detected", "room_version", "sample_seq", "timestamp_utc", "used_in_minutes",
 }
+SENSOR_FIELDS = FIELDS | {"snr_db", "clipped_fraction"}
 
 
 def pcm_dbfs(pcm):
@@ -28,11 +29,20 @@ def pcm_dbfs(pcm):
 
 
 def parse_ambient(room, device, payload, now):
-    if (not isinstance(payload, dict) or payload.keys() != FIELDS or payload["room_id"] != room
-            or payload["device_id"] != device or type(payload["schema_version"]) is not int
-            or payload["schema_version"] != 2 or payload["sensor_mode"] != "PASSIVE_SENSING"
+    if not isinstance(payload, dict) or type(payload.get("schema_version")) is not int:
+        return None
+    version = payload["schema_version"]
+    modes = {"PASSIVE_SENSING", "ACTIVE_CAPTURE"} if version == 3 else {"PASSIVE_SENSING"}
+    if (version not in {2, 3} or payload.keys() != (SENSOR_FIELDS if version == 3 else FIELDS)
+            or payload["room_id"] != room or payload["device_id"] != device
+            or not isinstance(payload["sensor_mode"], str) or payload["sensor_mode"] not in modes
             or payload["used_in_minutes"] is not False or type(payload["voice_activity_detected"]) is not bool):
         return None
+    if version == 3:
+        snr, clipped = payload["snr_db"], payload["clipped_fraction"]
+        if (type(snr) not in {int, float} or not -120 <= snr <= 120
+                or type(clipped) not in {int, float} or not 0 <= clipped <= 1):
+            return None
     if any(not isinstance(payload[key], str) or not 1 <= len(payload[key]) <= 128
            for key in ("message_id", "session_id", "timestamp_utc")):
         return None

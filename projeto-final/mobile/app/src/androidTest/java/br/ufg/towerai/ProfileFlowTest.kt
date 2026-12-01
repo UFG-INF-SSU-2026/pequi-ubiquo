@@ -1,13 +1,12 @@
 package br.ufg.towerai
 
+import android.Manifest
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertArrayEquals
@@ -15,54 +14,42 @@ import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import java.security.KeyStore
-import java.security.Signature
 
 class ProfileFlowTest {
     @get:Rule
     val compose = createEmptyComposeRule()
 
     @Before
-    fun clearProfile() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        context.deleteSharedPreferences(ProfileStore.FILE)
+    fun prepareMicrophoneAndClearEntry() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        test.targetContext.deleteSharedPreferences("room_access")
+        test.uiAutomation.grantRuntimePermission(test.targetContext.packageName, Manifest.permission.RECORD_AUDIO)
     }
 
     @Test
-    fun profileIsRequiredAndSurvivesReopeningWithTheSameKeystoreKey() {
-        val publicKey = ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithTag("saveProfile").assertIsNotEnabled()
-            compose.onNodeWithText("Preparar microfone").assertDoesNotExist()
-            compose.onNodeWithTag("givenName").performTextInput("Maria Eduarda")
-            compose.onNodeWithTag("saveProfile").assertIsNotEnabled()
-            compose.onNodeWithTag("familyName").performScrollTo().performTextInput("Oliveira Costa")
-            compose.onNodeWithTag("saveProfile").performScrollTo().performClick()
-            compose.onNodeWithText("Maria Eduarda Oliveira Costa").performScrollTo().assertIsDisplayed()
-            awaitDeviceKey().certificate.publicKey.encoded
+    fun opensWithoutAProfileAndKeepsNoticeAcknowledgment() {
+        val identity = DeviceIdentity.loadOrCreate()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Criar").assertIsDisplayed()
+            compose.onNodeWithText("Conectar").assertIsDisplayed()
+            compose.onNodeWithText("Nome").assertDoesNotExist()
+            compose.onNodeWithText("Sobrenome").assertDoesNotExist()
+            compose.onNodeWithText("Criar").performClick()
+            compose.onNodeWithText("Ciência de captação").assertIsDisplayed()
+            compose.onNodeWithText("Estou ciente").performScrollTo().performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("Ciência de captação").fetchSemanticsNodes().isEmpty()
+            }
+            compose.onNodeWithText("Microfone autorizado").assertIsDisplayed()
         }
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Maria Eduarda Oliveira Costa").assertIsDisplayed()
-            compose.onNodeWithTag("saveProfile").assertDoesNotExist()
-            val retained = awaitDeviceKey()
-            assertArrayEquals(publicKey, retained.certificate.publicKey.encoded)
-            assertNull(retained.privateKey.encoded)
-            Signature.getInstance("SHA256withECDSA").apply {
-                initSign(retained.privateKey)
-                update("tower-ta04".toByteArray())
-                val signature = sign()
-                initVerify(retained.certificate.publicKey)
-                update("tower-ta04".toByteArray())
-                check(verify(signature))
-            }
+            compose.onNodeWithText("Conectar").performClick()
+            compose.onNodeWithText("Ciência de captação").assertDoesNotExist()
+            compose.onNodeWithText("Microfone autorizado").assertIsDisplayed()
+            compose.onNodeWithText("Código da sala").performScrollTo().assertIsDisplayed()
         }
-    }
-
-    private fun awaitDeviceKey(): KeyStore.PrivateKeyEntry {
-        val store = KeyStore.getInstance("AndroidKeyStore")
-        compose.waitUntil(5_000) {
-            store.load(null)
-            store.containsAlias(DeviceIdentity.ALIAS)
-        }
-        return store.getEntry(DeviceIdentity.ALIAS, null) as KeyStore.PrivateKeyEntry
+        val retained = DeviceIdentity.loadOrCreate()
+        assertArrayEquals(identity.certificate.publicKey.encoded, retained.certificate.publicKey.encoded)
+        assertNull(retained.privateKey.encoded)
     }
 }

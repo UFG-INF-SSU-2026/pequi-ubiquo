@@ -3,11 +3,13 @@ import json
 import os
 import re
 import ssl
+from collections import OrderedDict
 from hashlib import sha256
 from http.client import HTTPSConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Lock, Thread
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -20,6 +22,7 @@ from .service import Ingress, Rejected
 
 
 JOIN_PATH = re.compile(r"/v2/rooms/([0-9a-f]{32})/join")
+SENSOR_PATHS = {"/v3/host/pair", "/v3/rooms", "/v3/rooms/join"}
 
 
 class BrokerControl:
@@ -56,6 +59,13 @@ def required_text(data, field, limit):
     return value
 
 
+def short_code(data, field):
+    value = required_text(data, field, 6)
+    if not re.fullmatch(r"[0-9]{6}", value):
+        raise ValueError(field)
+    return value
+
+
 class IngressHandler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -84,7 +94,8 @@ class IngressHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self):
         join = JOIN_PATH.fullmatch(self.path)
-        if self.path not in ("/v2/coordinator/pairing/redeem", "/v2/rooms") and not join:
+        sensor = self.path in SENSOR_PATHS
+        if not sensor and self.path not in ("/v2/coordinator/pairing/redeem", "/v2/rooms") and not join:
             raise Rejected(404, "ROUTE_UNKNOWN")
         length = int(self.headers.get("Content-Length", "0"))
         if not 0 < length <= 32_768 or self.headers.get_content_type() != "application/json":
@@ -92,26 +103,52 @@ class IngressHandler(BaseHTTPRequestHandler):
         data = json.loads(self.rfile.read(length))
         if not isinstance(data, dict):
             raise ValueError("Esperado um objeto JSON")
-        profile = Profile(required_text(data, "given_name", 200), required_text(data, "family_name", 200))
+        profile = None if sensor else Profile(
+            required_text(data, "given_name", 200), required_text(data, "family_name", 200),
+        )
         key = parse_csr(required_text(data, "csr_pem", 16_384))
         service = self.server.ingress
         if self.path == "/v2/coordinator/pairing/redeem":
             return service.redeem(required_text(data, "pairing_code", 64), profile, key)
+        if self.path == "/v3/host/pair":
+            return service.redeem(short_code(data, "pairing_code"), None, key)
         request_id = required_text({"id": self.headers.get("Idempotency-Key")}, "id", 128)
         if data.get("capture_notice_acknowledged") is not True:
             raise ValueError("Ciência de captação obrigatória")
         if join:
             return service.join(join[1], required_text(data, "join_key", 64), request_id, profile, key)
+        if self.path == "/v3/rooms/join":
+            self.server.reserve_join_attempt(self.client_address[0])
+            return service.join_by_code(short_code(data, "join_code"), request_id, key)
         peer = self.connection.getpeercert(binary_form=True)
         title = required_text(data, "title", 200) if "title" in data else None
-        return service.create_room(sha256(peer).hexdigest() if peer else None, request_id, profile, key, title)
+        duration = data.get("duration_seconds") if sensor else None
+        if sensor and "duration_seconds" in data and (type(duration) is not int or not 1 <= duration <= 2**31 - 1):
+            raise ValueError("duration_seconds")
+        return service.create_room(sha256(peer).hexdigest() if peer else None, request_id, profile, key, title,
+                                   duration=duration)
 
 
 class IngressServer(ThreadingHTTPServer):
     def __init__(self, address, tls, ingress):
         self.tls = tls
         self.ingress = ingress
+        self.join_attempts = OrderedDict()
+        self.join_lock = Lock()
         super().__init__(address, IngressHandler)
+
+    def reserve_join_attempt(self, address):
+        now = monotonic()
+        with self.join_lock:
+            start, count = self.join_attempts.get(address, (now, 0))
+            if now - start >= 60:
+                start, count = now, 0
+            if count >= 20:
+                raise Rejected(429, "JOIN_THROTTLED")
+            self.join_attempts[address] = start, count + 1
+            self.join_attempts.move_to_end(address)
+            if len(self.join_attempts) > 4096:
+                self.join_attempts.popitem(last=False)
 
     def process_request_thread(self, request, client_address):
         try:

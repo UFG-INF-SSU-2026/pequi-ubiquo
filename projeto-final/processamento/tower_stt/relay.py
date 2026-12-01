@@ -9,7 +9,7 @@ def relay(store, room, route, payload, publish_partial):
 
     def author(conn):
         return conn.execute(
-            """SELECT p.full_name FROM speaking_turns t
+            """SELECT COALESCE(p.full_name, 'Captação') FROM speaking_turns t
                JOIN devices d ON (d.room_id,d.device_id)=(t.room_id,t.device_id)
                JOIN participants p ON (p.room_id,p.participant_id)=(d.room_id,d.participant_id)
                WHERE t.room_id=%s AND t.turn_id=%s AND t.token_version=%s""",

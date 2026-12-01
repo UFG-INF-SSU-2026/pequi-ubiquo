@@ -6,6 +6,12 @@ O orquestrador é a autoridade da sala e do token. Valida a origem autenticada, 
 
 Trilha inicial [persistência](../docs/tickets/TF-02-postgresql.md), [ingresso](../docs/tickets/TF-05-ingresso-certificado.md), [orquestração](../docs/tickets/TF-06-controle-de-turno.md), [dreno e PDF](../docs/tickets/TF-12-dreno-e-ata.md).
 
+## Rede de sensores acústicos v3
+
+O ingresso v3 recebe a chave pública do aparelho, atribui o controle ao criador e aceita membros pelo código de seis dígitos. O orquestrador escolhe uma fonte de PCM a partir das medições enviadas em `sensing.ambient`. Ajuste `TOWER_MIC_MARGIN_DB`, `TOWER_MIC_CONSECUTIVE_WINDOWS`, `TOWER_MIC_MIN_DWELL_SECONDS` e `TOWER_MIC_MAX_CLIPPED_FRACTION` no ambiente do controle quando for necessário calibrar a seleção. Os valores iniciais são 3 dB, três leituras, cinco segundos e 0,03 de saturação, respectivamente. [Contratos e critérios v3](../docs/rede-sensores-v3.md)
+
+O catálogo pode rodar com `python -B -m tower_minutes.web --bind 127.0.0.1 --port 8780`. Use o mesmo `TOWER_DATABASE_URL` e `TOWER_MINUTES_DIR` do gerador. O instalador oferece configuração de endereço e inicia o catálogo local quando a origem HTTP aponta para o computador de processamento. [Guia do instalador](../release/README.md)
+
 ## PostgreSQL local
 
 Use PostgreSQL 18.7 no computador de processamento. O Compose publica a porta 5432 em loopback. Prepare a imagem antes de desligar a WAN e armazene o volume em disco com controle de acesso e criptografia. Crie `dados/postgres-password` com a senha administrativa, em uma única linha, fora do Git. No diretório deste módulo:
@@ -54,7 +60,7 @@ docker compose exec -T postgres pg_restore -U postgres --exit-on-error -d tower_
 docker compose exec -T postgres rm /tmp/tower-restore.dump
 ```
 
-O dump inclui os dados presentes no banco durante a cópia. Preserve a cópia do PDF em conjunto com o seu registro no banco quando o TF-12 disponibilizar o artefato. Verifique histórico, hashes e outbox no banco restaurado antes de usá-lo para retomar produção.
+Para copiar banco e PDFs no mesmo ponto, interrompa novas reuniões, aguarde a finalização das atas e encerre os processos de escrita, inclusive a janela local de atas e o worker que executa o descarte. Faça o dump e copie a raiz de atas preservando os caminhos relativos. Guarde o segredo de ingresso e as credenciais separadamente, com acesso restrito. O material de recuperação precisa respeitar o menor prazo dos dados que contém. Antes de recolocar o serviço em operação, restaure em banco e pasta separados e compare os hashes das versões disponíveis com os do histórico.
 
 Execute TA02 deste diretório com `python -B -m unittest discover -s tests -v`, com Docker e a imagem PostgreSQL 18.7 disponíveis. A suíte cria o banco descartável, publicando uma porta de loopback escolhida pelo Docker.
 
@@ -123,7 +129,15 @@ Aplique as migrações e instale `requirements-minutes.txt` no ambiente do proce
 python -B -m tower_minutes.worker
 ```
 
-Os arquivos são gravados em `projeto-final/dados/atas` por padrão. Use `TOWER_MINUTES_DIR` para um caminho local dedicado, configurado tanto no worker quanto no aplicativo de salvamento. No computador de processamento, abra o aplicativo de atas em um terminal com o DSN configurado, selecione a ata e clique em **Salvar PDF…**.
+Os arquivos são gravados em `projeto-final/dados/atas` por padrão. Use `TOWER_MINUTES_DIR` para um caminho local dedicado, configurado tanto no worker quanto na aplicação de atas. Restrinja a pasta, o DSN e o arquivo `TOWER_INGRESS_SECRET` à conta que opera o processamento. No computador de processamento, abra a aplicação com o DSN e o mesmo segredo usado pelo ingresso.
+
+A coordenação obtém a chave privada da ata no APK após criar uma sala. Na aplicação local, use **Abrir com chave…**, escolha uma versão e use **Salvar PDF…**. A chave vale para uma única sala e deve ser guardada pelo coordenador. A revogação do dispositivo da coordenação invalida o acesso se a sala não tem outro dispositivo de coordenação habilitado. Em reunião anterior à mudança, o operador pode recuperar a chave a partir do segredo de ingresso e do ID da sala usando `tower_minutes.access.history_key` e entregá-la presencialmente após verificar a identidade do coordenador.
+
+**Publicar correção…** cria uma nova versão a partir da versão mais recente. A correção fica em uma seção própria do PDF e o histórico registra autoria, versão anterior e hashes. O PDF original permanece disponível durante o prazo de retenção.
+
+O worker aplica o descarte a reuniões fechadas, a partir do horário de encerramento. Os limites configuráveis são `TOWER_RETENTION_AUDIO_DAYS` (1), `TOWER_RETENTION_TRANSCRIPT_DAYS` (1 a 7, padrão 7) e `TOWER_RETENTION_MINUTES_DAYS` (1 a 90, padrão 90). Use a mesma configuração no worker e na aplicação local. A transcrição embutida no PDF segue o prazo da ata. A telemetria passiva expira em segundos nas filas temporárias e não é gravada no PostgreSQL. O histórico mantém IDs, versão, SHA-256 e estado de expiração para identificar PDFs removidos.
+
+O operador aplica os mesmos prazos a cópias exportadas e backups. No RabbitMQ, confira mensagens residuais e filas de falha do vhost da sala fechada. Depois de conferir o dreno e o PDF local, descarte os resíduos com áudio ou telemetria até o primeiro dia e os resíduos com texto até o sétimo. Considere o prazo mais curto para filas que possam conter várias categorias. Registre IDs e contagens sem copiar o conteúdo das mensagens. [Operação do broker](../broker/README.md)
 
 ```powershell
 python -B -m tower_minutes.local

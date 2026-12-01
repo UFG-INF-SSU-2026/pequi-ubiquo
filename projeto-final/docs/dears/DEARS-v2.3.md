@@ -4,6 +4,8 @@ Cópia integral da revisão v2.3 consolidada em 29/11/2026. A edição local pre
 
 [Acervo](../ACERVO.md) · [Histórico](historico-de-decisoes.md) · [Estratégia de testes automatizados](../testes-automatizados.md)
 
+A evolução do fluxo de sala está documentada na [arquitetura da rede de sensores v3](../rede-sensores-v3.md).
+
 **DEARS v2.3 — Cadastro nominal, controle de fala e plano de aceite · 29/11/2026**
 
 > O projeto final evolui a base testada do Marco 4. A apresentação do Pequi Ubíquo em 04/12/2026 inclui quatro Androids físicos, RabbitMQ, ingresso certificado, troca nominal de palavra por voz e aviso de qualidade da captação com decisão do coordenador. O PDF é baixado exclusivamente pela aplicação de processamento no computador que o gera. A entrega consolidada está indicada para 11/12/2026. Os modelos da seção 16 são propostas para revisão. O controle de fala inclui transferência manual pelo coordenador ou titular, encerramento confirmado da fala de um participante e finalização da reunião reservada ao coordenador. O coordenador é habilitado a criar a sala por pareamento presencial com código de uso único exibido no computador de processamento. Os celulares e os dois computadores operam na mesma LAN, inclusive com a saída para a internet desligada. O RabbitMQ roda em computador dedicado. Ingresso, PostgreSQL e geração da ata ficam no computador de processamento. A v2.3 usa os campos obrigatórios Nome e Sobrenome desde a primeira abertura. Para a passagem automática por voz, o comando inclui todo o conteúdo de Nome e pelo menos um sobrenome do campo Sobrenome.

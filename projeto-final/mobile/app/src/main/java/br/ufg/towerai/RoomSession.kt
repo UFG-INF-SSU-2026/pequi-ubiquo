@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 internal data class RoomMember(val device: String, val name: String, val available: Boolean)
 internal data class RoomTurn(val token: TurnToken, val device: String, val phase: String)
@@ -23,7 +24,13 @@ internal data class VoicePrompt(val id: String, val turn: TurnToken, val version
 internal data class CaptureQuality(val condition: String, val count: Int, val version: Long, val expires: Instant)
 internal data class MinutesStatus(val stage: String, val reason: String?, val version: Long, val complete: Boolean?,
                                   val losses: List<String>)
-private data class SensedSample(val reading: AmbientReading, val version: Long, val time: Instant)
+private data class SensedSample(
+    val reading: AmbientReading,
+    val version: Long,
+    val time: Instant,
+    val sequence: Long,
+    val active: Boolean,
+)
 
 internal class RoomSession(
     private val room: JoinedRoom,
@@ -48,7 +55,11 @@ internal class RoomSession(
     private val finalization = MutableStateFlow<MinutesStatus?>(null)
     val minutes = finalization.asStateFlow()
     private val sensed = Channel<SensedSample>(Channel.CONFLATED)
-    private var sampleSequence = 0L
+    private val sampleSequence = AtomicLong()
+
+    private fun sample(reading: AmbientReading, version: Long, active: Boolean) {
+        sensed.trySend(SensedSample(reading, version, Instant.now(), sampleSequence.getAndIncrement(), active))
+    }
 
     fun command(action: String, view: RoomSnapshot, target: String? = null) {
         queueCommand(action, view, target, null)
@@ -140,13 +151,20 @@ internal class RoomSession(
                         }
                         val frame = audio.next(session, authorization.current)
                         val sample = sensed.tryReceive().getOrNull()
-                        if (sample != null && MicrophoneService.isSensing.value &&
-                            state.value?.version == sample.version && allowsSensing(state.value)) {
-                            deliver.publish("sensing.ambient", envelope().put("device_id", room.deviceId)
+                        val view = state.value
+                        if (sample != null && view?.version == sample.version && view.state == "ACTIVE" &&
+                            (if (sample.active) MicrophoneService.isCapturing.value && view.turn?.phase == "CURRENT"
+                                && view.turn.device == room.deviceId
+                            else MicrophoneService.isSensing.value && allowsSensing(view))) {
+                            val reading = envelope().put("device_id", room.deviceId)
                                 .put("session_id", session).put("room_version", sample.version)
-                                .put("timestamp_utc", sample.time.toString()).put("sample_seq", sampleSequence++)
-                                .put("sensor_mode", "PASSIVE_SENSING").put("rms_dbfs", sample.reading.dbfs)
-                                .put("voice_activity_detected", sample.reading.speech).put("used_in_minutes", false), false)
+                                .put("timestamp_utc", sample.time.toString()).put("sample_seq", sample.sequence)
+                                .put("sensor_mode", if (sample.active) "ACTIVE_CAPTURE" else "PASSIVE_SENSING")
+                                .put("rms_dbfs", sample.reading.dbfs).put("voice_activity_detected", sample.reading.speech)
+                                .put("used_in_minutes", false)
+                            if (room.sensorNetwork) reading.put("schema_version", 3)
+                                .put("snr_db", sample.reading.snrDb).put("clipped_fraction", sample.reading.clippedFraction)
+                            deliver.publish("sensing.ambient", reading, false)
                         }
                         if (frame != null) {
                             audio.attempt(frame, session)
@@ -216,10 +234,11 @@ internal class RoomSession(
                 val deadline = authorization.deadline(message.optString("session_id"), message.optString("correlation_id"),
                     message.optLong("lease_duration_ms")) ?: return null
                 val service = MicrophoneService.instance ?: return null
-                val meter = PassiveMeter { sensed.trySend(SensedSample(it, version, Instant.now())) }
+                val meter = PassiveMeter { sample(it, version, active = false) }
                 service.sense(deadline, meter::append)
             }
             "VOICE_PROMPT" -> {
+                if (room.sensorNetwork) return null
                 val items = message.getJSONArray("candidates")
                 val candidates = (0 until items.length()).map { index ->
                     val item = items.getJSONObject(index)
@@ -280,7 +299,13 @@ internal class RoomSession(
                     message.optString("correlation_id"), message.optLong("lease_duration_ms"), renewal) ?: return null
                 val ready = if (renewal) service.renew(deadline) else {
                     audio.open(token, session)
-                    service.capture(deadline) { samples, count -> audio.append(token, samples, count) }
+                    val meter = if (room.sensorNetwork) PassiveMeter { reading ->
+                        state.value?.let { sample(reading, it.version, active = true) }
+                    } else null
+                    service.capture(deadline) { samples, count ->
+                        audio.append(token, samples, count)
+                        meter?.append(samples, count)
+                    }
                 }
                 if (!ready || SystemClock.elapsedRealtime() >= deadline) {
                     authorization.clear()

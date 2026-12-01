@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Medição de captação no evento sensing.ambient da sala v3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "room_id",
+    "device_id",
+    "session_id",
+    "message_id",
+    "room_version",
+    "sensor_mode",
+    "sample_seq",
+    "timestamp_utc",
+    "rms_dbfs",
+    "voice_activity_detected",
+    "snr_db",
+    "clipped_fraction",
+    "used_in_minutes"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 3
+    },
+    "room_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "device_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "message_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "room_version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sensor_mode": {
+      "enum": [
+        "PASSIVE_SENSING",
+        "ACTIVE_CAPTURE"
+      ]
+    },
+    "sample_seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "rms_dbfs": {
+      "type": "number",
+      "minimum": -120,
+      "maximum": 0
+    },
+    "voice_activity_detected": {
+      "type": "boolean"
+    },
+    "snr_db": {
+      "type": "number",
+      "minimum": -120,
+      "maximum": 120
+    },
+    "clipped_fraction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "used_in_minutes": {
+      "const": false
+    }
+  }
+}

@@ -124,17 +124,18 @@ class Store:
                 yield conn
 
     @staticmethod
-    def insert_participant(conn, room_id: str, participant_id: str, device_id: str, profile: Profile):
+    def insert_participant(conn, room_id: str, participant_id: str, device_id: str, profile: Profile | None):
+        names = (profile.given_name, profile.family_name, profile.normalized_name) if profile else (None,) * 3
         conn.execute(
             """INSERT INTO participants (participant_id, room_id, given_name, family_name, normalized_name)
                VALUES (%s, %s, %s, %s, %s)""",
-            (participant_id, room_id, profile.given_name, profile.family_name, profile.normalized_name),
+            (participant_id, room_id, *names),
         )
         conn.execute("INSERT INTO devices (device_id, room_id, participant_id) VALUES (%s, %s, %s)",
                      (device_id, room_id, participant_id))
 
     @staticmethod
-    def insert_room(conn, room_id: str, coordinator_id: str, device_id: str, profile: Profile):
+    def insert_room(conn, room_id: str, coordinator_id: str, device_id: str, profile: Profile | None):
         conn.execute("INSERT INTO rooms (room_id, coordinator_participant_id) VALUES (%s, %s)",
                      (room_id, coordinator_id))
         Store.insert_participant(conn, room_id, coordinator_id, device_id, profile)

@@ -84,9 +84,11 @@ class RoomSTT:
         if previous_cursor != cursor:
             previous_end, previous, retried = 0, None, False
         available = window.end - cursor
+        # A closed turn cannot grow. Commit each full window so the drain can reach the final cut.
+        sealed = window.sealed or (turn["phase"] == "DRAINING" and available >= MAX_WINDOW)
         repeated_at_limit = available >= MAX_WINDOW and previous_end == window.end and not retried
         # When recovering, allow a short first window only at an explicit cut/boundary.
-        if not window.sealed and not repeated_at_limit and (
+        if not sealed and not repeated_at_limit and (
             (previous is None and available < FIRST_WINDOW) or window.end < previous_end + CADENCE
         ):
             return False
@@ -101,14 +103,14 @@ class RoomSTT:
         words = tuple(word for word in words if word.start < word.end)
         infer_ms = (time.perf_counter() - began) * 1000
         stable, remaining, next_cursor = advance(cursor, previous, words, window.end,
-                                                 previous_end=previous_end, sealed=window.sealed)
+                                                 previous_end=previous_end, sealed=sealed)
         tail_samples = RATE
         tail = window.pcm[-2 * tail_samples:]
         speech_end = words[-1].end if words else cursor
         boundary = (turn["phase"] == "CURRENT" and not remaining and window.end - speech_end >= tail_samples
                     and len(tail) == 2 * tail_samples and pcm_dbfs(tail) <= -42)
         applied, partial = self.repo.commit(turn, next_cursor, stable, remaining, window,
-                                            clear=bool(previous and not words and not window.sealed),
+                                            clear=bool(previous and not words and not sealed),
                                             voice_boundary=boundary)
         if not applied:
             return False
@@ -184,6 +186,9 @@ def main():
     LOGGER.info("stt_warmup load_ms=%.1f warm_ms=%.1f", (initialized - started) * 1000,
                 (time.perf_counter() - initialized) * 1000)
     certificate = (Path(os.environ["TOWER_STT_CERT"]), Path(os.environ["TOWER_STT_KEY"]))
+    ready_file = os.environ.get("TOWER_STT_READY_FILE")
+    if ready_file:
+        Path(ready_file).touch(exist_ok=False)
     serve(Store(os.environ["TOWER_DATABASE_URL"]), endpoint, Path(os.environ["TOWER_AMQP_CA"]), certificate, decoder)
 
 

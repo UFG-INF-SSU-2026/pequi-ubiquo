@@ -1,4 +1,5 @@
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 import re
 from xml.sax.saxutils import escape
@@ -41,10 +42,11 @@ def render_pdf(path, snapshot, document):
         text(f"Sala {snapshot['room_id']}   |   Versão {snapshot['version']}", small),
         text(f"Início {before}   |   Encerramento {after}", small),
         text(f"Duração líquida do áudio registrado {_duration(meta['net_audio_ms'])}", small),
-        text(f"Coordenação · {meta['coordinator']}", small),
-        text("Participantes · " + ", ".join(meta["participants"]), small),
-        text(state, small if snapshot["complete"] else warning),
     ]
+    if meta["participants"]:
+        story.append(text(f"Coordenação · {meta['coordinator']}", small))
+        story.append(text("Participantes · " + ", ".join(meta["participants"]), small))
+    story.append(text(state, small if snapshot["complete"] else warning))
     if meta["losses"]:
         story.append(text("Lacunas registradas", heading))
         for loss in meta["losses"]:
@@ -54,7 +56,6 @@ def render_pdf(path, snapshot, document):
 
     for key, label, empty in (
         ("summary", "Resumo executivo", "Nenhum trecho de resumo disponível."),
-        ("topics", "Tópicos discutidos", "Nenhum tópico registrado."),
         ("decisions", "Decisões", "Nenhuma decisão documentada."),
         ("action_items", "Plano de ação", "Nenhuma ação documentada."),
     ):
@@ -97,3 +98,32 @@ def _duration(milliseconds):
     minutes, seconds = divmod(milliseconds // 1000, 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def append_revision(path, source, previous, version, note):
+    from pypdf import PdfWriter
+    from pypdf.errors import PdfReadError
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate
+
+    styles = getSampleStyleSheet()
+    appendix = BytesIO()
+    clean_note = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", note)
+    lines = [
+        Paragraph(f"Correção da ata · versão {version}", styles["Title"]),
+        Paragraph("Coordenação · " + escape(previous["metadata"]["coordinator"]), styles["Normal"]),
+        Paragraph(f"Versão anterior · {previous['version']}", styles["Normal"]),
+        Paragraph("SHA-256 da versão anterior · " + previous["sha256"], styles["Normal"]),
+        *(Paragraph(escape(line), styles["BodyText"]) for line in clean_note.splitlines() if line.strip()),
+    ]
+    SimpleDocTemplate(appendix, pagesize=A4).build(lines)
+    appendix.seek(0)
+    try:
+        with PdfWriter() as writer:
+            writer.append(source)
+            writer.append(appendix)
+            writer.add_metadata({"/Title": previous["metadata"]["title"] + f" · versão {version}"})
+            writer.write(path)
+    except PdfReadError as error:
+        raise ValueError("Não foi possível ler o PDF de origem") from error

@@ -1,0 +1,291 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ingresso do Tower AI para a rede de sensores acústicos",
+    "version": "3.0",
+    "description": "Ingresso na LAN por certificado e código curto. A requisição contém a chave pública do aparelho e os dados da sala."
+  },
+  "paths": {
+    "/v3/host/pair": {
+      "post": {
+        "description": "Vincula o celular criador ao código presencial do processamento.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pair"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Aparelho autorizado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pairing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requisição inválida"
+          },
+          "403": {
+            "description": "Código ou autorização indisponível"
+          },
+          "429": {
+            "description": "Limite de tentativas atingido"
+          },
+          "503": {
+            "description": "Serviço local indisponível"
+          }
+        }
+      }
+    },
+    "/v3/rooms": {
+      "post": {
+        "description": "Cria sala mediante certificado HTTPS emitido no pareamento.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Create"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Aparelho autorizado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Enrollment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requisição inválida"
+          },
+          "403": {
+            "description": "Código ou autorização indisponível"
+          },
+          "429": {
+            "description": "Limite de tentativas atingido"
+          },
+          "503": {
+            "description": "Serviço local indisponível"
+          }
+        }
+      }
+    },
+    "/v3/rooms/join": {
+      "post": {
+        "description": "Ingressa pelo código exibido no celular criador.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Join"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Aparelho autorizado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Enrollment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requisição inválida"
+          },
+          "403": {
+            "description": "Código ou autorização indisponível"
+          },
+          "429": {
+            "description": "Limite de tentativas atingido"
+          },
+          "503": {
+            "description": "Serviço local indisponível"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Csr": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 16384
+      },
+      "Code": {
+        "type": "string",
+        "pattern": "^[0-9]{6}$"
+      },
+      "Pair": {
+        "type": "object",
+        "required": [
+          "csr_pem",
+          "pairing_code"
+        ],
+        "properties": {
+          "csr_pem": {
+            "$ref": "#/components/schemas/Csr"
+          },
+          "pairing_code": {
+            "$ref": "#/components/schemas/Code"
+          }
+        }
+      },
+      "Create": {
+        "type": "object",
+        "required": [
+          "csr_pem",
+          "capture_notice_acknowledged"
+        ],
+        "properties": {
+          "csr_pem": {
+            "$ref": "#/components/schemas/Csr"
+          },
+          "capture_notice_acknowledged": {
+            "const": true
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "Join": {
+        "type": "object",
+        "required": [
+          "csr_pem",
+          "capture_notice_acknowledged",
+          "join_code"
+        ],
+        "properties": {
+          "csr_pem": {
+            "$ref": "#/components/schemas/Csr"
+          },
+          "capture_notice_acknowledged": {
+            "const": true
+          },
+          "join_code": {
+            "$ref": "#/components/schemas/Code"
+          }
+        }
+      },
+      "Enrollment": {
+        "type": "object",
+        "required": [
+          "room_id",
+          "device_id",
+          "role",
+          "client_certificate_pem",
+          "certificate_chain_pem",
+          "certificate_expires_at",
+          "amqps_uri",
+          "vhost"
+        ],
+        "properties": {
+          "room_id": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "COORDINATOR",
+              "PARTICIPANT"
+            ],
+            "description": "Papel técnico do celular criador ou do membro."
+          },
+          "client_certificate_pem": {
+            "type": "string"
+          },
+          "certificate_chain_pem": {
+            "type": "string"
+          },
+          "certificate_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "amqps_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "vhost": {
+            "type": "string"
+          },
+          "join_key": {
+            "$ref": "#/components/schemas/Code"
+          },
+          "history_key": {
+            "type": "string"
+          }
+        }
+      },
+      "Pairing": {
+        "type": "object",
+        "required": [
+          "coordinator_id",
+          "client_certificate_pem",
+          "certificate_chain_pem",
+          "expires_at"
+        ],
+        "properties": {
+          "coordinator_id": {
+            "type": "string"
+          },
+          "client_certificate_pem": {
+            "type": "string"
+          },
+          "certificate_chain_pem": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

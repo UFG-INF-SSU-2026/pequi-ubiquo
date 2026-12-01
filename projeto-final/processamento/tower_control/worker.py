@@ -20,6 +20,7 @@ from tower_stt.storage import LIVE_EXCHANGE, live_route
 
 from . import audio, sensing
 from .control import ROUTES, RoomControl
+from .selection import SelectionPolicy
 
 
 class RoomBroker:
@@ -184,7 +185,13 @@ class RoomBroker:
 
 
 def serve(store, endpoint, ca, validator, orchestrator):
-    control = RoomControl(store)
+    policy = SelectionPolicy(
+        margin_db=float(os.environ.get("TOWER_MIC_MARGIN_DB", "3")),
+        windows=int(os.environ.get("TOWER_MIC_CONSECUTIVE_WINDOWS", "3")),
+        dwell_seconds=float(os.environ.get("TOWER_MIC_MIN_DWELL_SECONDS", "5")),
+        max_clipped_fraction=float(os.environ.get("TOWER_MIC_MAX_CLIPPED_FRACTION", "0.03")),
+    )
+    control = RoomControl(store, selection_policy=policy)
     rooms = {}
     next_connect = {}
     with psycopg.connect(store.dsn, autocommit=True) as lock, store.session(), ExitStack() as resources:

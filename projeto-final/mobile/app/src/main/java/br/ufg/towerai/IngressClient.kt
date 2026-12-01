@@ -29,9 +29,11 @@ internal class JoinedRoom(
     val deviceId: String,
     val role: String,
     val joinKey: String?,
+    val historyKey: String?,
     val address: URI,
     val vhost: String,
     val certificates: Array<X509Certificate>,
+    val sensorNetwork: Boolean = false,
 )
 
 internal class IngressClient(origin: String, private val ca: X509Certificate) {
@@ -53,6 +55,22 @@ internal class IngressClient(origin: String, private val ca: X509Certificate) {
         return room(post("/v2/rooms/$roomId/join", request, requestId))
     }
 
+    fun pairHost(code: String): Array<X509Certificate> = responseChain(
+        post("/v3/host/pair", JSONObject().put("csr_pem", csr()).put("pairing_code", code)),
+    )
+
+    fun createSensorRoom(requestId: String, chain: Array<X509Certificate>, durationSeconds: Int?): JoinedRoom {
+        val request = sensorBody()
+        durationSeconds?.let { request.put("duration_seconds", it) }
+        return room(post("/v3/rooms", request, requestId, chain), sensorNetwork = true)
+    }
+
+    fun joinSensorRoom(code: String, requestId: String): JoinedRoom = room(
+        post("/v3/rooms/join", sensorBody().put("join_code", code), requestId), sensorNetwork = true,
+    )
+
+    private fun sensorBody() = JSONObject().put("csr_pem", csr()).put("capture_notice_acknowledged", true)
+
     fun connect(room: JoinedRoom): Connection = ConnectionFactory().apply {
         host = room.address.host
         port = if (room.address.port == -1) 5671 else room.address.port
@@ -65,14 +83,16 @@ internal class IngressClient(origin: String, private val ca: X509Certificate) {
         enableHostnameVerification()
     }.newConnection()
 
-    private fun room(response: JSONObject): JoinedRoom = JoinedRoom(
+    private fun room(response: JSONObject, sensorNetwork: Boolean = false): JoinedRoom = JoinedRoom(
         roomId = response.getString("room_id"),
         deviceId = response.getString("device_id"),
         role = response.getString("role"),
         joinKey = response.optString("join_key").takeIf { it.isNotEmpty() },
+        historyKey = response.optString("history_key").takeIf { it.isNotEmpty() },
         address = endpoint(response.getString("amqps_uri"), "amqps"),
         vhost = response.getString("vhost"),
         certificates = responseChain(response),
+        sensorNetwork = sensorNetwork,
     )
 
     private fun body(profile: Profile) = JSONObject()

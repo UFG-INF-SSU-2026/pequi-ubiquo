@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Concluído |
 | Área | processamento |
 | Depende de | [TF-12](TF-12-dreno-e-ata.md) |
 | Rastreabilidade | RF14, RF15, RF16, RF18, RNF08, RNF09, RNF11, RNF14 |
@@ -33,4 +33,11 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+Em 30/11/2026, sobre a revisão `d975e41`, o responsável aprovou que o coordenador possa consultar, revisar e publicar apenas atas de reuniões que coordenou. Após o encerramento, o prazo é de 1 dia para áudio e telemetria, 7 dias para transcrição armazenada separadamente e 90 dias para atas e PDFs. A transcrição incorporada no PDF segue os 90 dias, preservando o PDF original e o hash publicado.
+
+- A chave de histórico é privada por sala e segue na resposta HTTPS autenticada de criação. O APK da coordenação pode exibi-la sob demanda. A aplicação local usa a chave para abrir o histórico, exportar com verificação de SHA-256 e publicar uma correção vinculada ao PDF anterior. A aplicação registra a autoria do coordenador e preserva o snapshot e as versões publicadas.
+- O worker remove o PCM e a transcrição separada nos prazos configurados. A aplicação exibe o estado do PDF e impede exportação e publicação após o vencimento. O descarte grava o vencimento antes de remover o arquivo para permitir nova tentativa em caso de interrupção. Telemetria passiva permanece temporária.
+- Os três testes do TA13 passaram com relógio controlado e PostgreSQL descartável com arquivos em pasta temporária. A execução verificou isolamento entre salas, versão anterior, reinício, backup e restauração em banco e pasta separados, expiração e preservação do hash. Use `python -B -m unittest discover -s tests -p test_history.py -v` no módulo de processamento com suas dependências e Docker preparado.
+- A política do worker cobre salas em `CLOSED`. A operação precisa reconciliar reuniões que permanecerem em finalização bem como descartar cópias exportadas, backups e eventuais cópias nas filas de falha do broker. O aceite integrado no ambiente da sala segue no TF-15.
+
+O Codex implementou a mudança e executou a verificação em bancada Windows x64. [Código e operação](../../processamento/README.md) · [Evidências](../testes-e-evidencias.md) · [Índice de tickets](README.md)

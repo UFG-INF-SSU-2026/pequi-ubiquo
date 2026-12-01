@@ -28,10 +28,10 @@ Use o [protocolo de execução](../protocolo-de-execucao.md) ao iniciar, retomar
 | [TF-10 · Validar comandos de voz e esclarecer nomes no celular do titular](TF-10-intencao-e-nomes.md) | TF-07, TF-09 | Concluído | TA10 | A captura local pode gerar hipóteses incompletas ou transcrever outro nome. A voz só deve operar sobre a sala após validação do trecho e da identidade. |
 | [TF-11 · Transformar RMS/VAD passivos em aviso de captação](TF-11-sensoriamento-passivo.md) | TF-07, TF-08 | Concluído | TA11 | O aviso torna visível como observações de celulares diferentes influenciam a coordenação da reunião. |
 | [TF-12 · Drenar turnos, gerar a ata e salvar o PDF no computador](TF-12-dreno-e-ata.md) | TF-06, TF-08, TF-09 | Concluído | TA12 | A qualidade da ata depende de fechar todos os turnos e congelar um conjunto de segmentos finais com completude conhecida. |
-| [TF-13 · Implementar histórico local, revisão e retenção](TF-13-historico-e-retencao.md) | TF-12 | A fazer | TA13 | O produto precisa preservar a versão efetivamente publicada, aplicar permissões e dar destino definido aos dados coletados. |
-| [TF-14 · Validar recuperação, segurança e métricas de integração](TF-14-recuperacao-e-medicao.md) | TF-05, TF-10, TF-11, TF-13 | A fazer | TA14 | A arquitetura declara limites de desempenho e integridade que precisam ser medidos com reentrega, reinício e dispositivos reais. |
-| [TF-15 · Executar o aceite sem internet e consolidar a entrega](TF-15-aceite-e-entrega.md) | TF-14 | A fazer | TA15 | O fluxo completo e reproduzível é a evidência de que o projeto final realiza as decisões da engenharia de produto. |
-| [TF-16 · Avaliar uma interface local para configurar conexões](TF-16-configuracao-local.md) | TF-03, TF-05 | A fazer | TA16 | Avaliar como localizar e autenticar o RabbitMQ após uma troca de ambiente. |
+| [TF-13 · Implementar histórico local, revisão e retenção](TF-13-historico-e-retencao.md) | TF-12 | Concluído | TA13 | O produto precisa preservar a versão efetivamente publicada, aplicar permissões e dar destino definido aos dados coletados. |
+| [TF-14 · Validar recuperação, segurança e métricas de integração](TF-14-recuperacao-e-medicao.md) | TF-05, TF-10, TF-11, TF-13 | Em andamento | TA14 | A arquitetura declara limites de desempenho e integridade que precisam ser medidos com reentrega, reinício e dispositivos reais. |
+| [TF-15 · Executar o aceite sem internet e consolidar a entrega](TF-15-aceite-e-entrega.md) | TF-14 | Em andamento | TA15 | O fluxo completo e reproduzível é a evidência de que o projeto final realiza as decisões da engenharia de produto. |
+| [TF-16 · Avaliar uma interface local para configurar conexões](TF-16-configuracao-local.md) | TF-03, TF-05 | Concluído | TA16 | O responsável aprovou o desenho de configuração guiada por terminal. |
 
 ## Rastreabilidade inicial
 
@@ -77,4 +77,4 @@ Os tickets técnicos têm critérios de conclusão próprios. Esta matriz liga r
 | RNF15 | TF-01, TF-04, TF-05, TF-07, TF-14 | AC01, AC02, AC09 |
 | RNF16 | TF-02, TF-06, TF-08, TF-09, TF-12, TF-14, TF-15 | AC07, AC09 |
 
-Ao retomar, confira os estados e evidências das fichas e execute Q0. O verificador compara a tabela com as fichas e informa quantos tickets estão em cada estado. Na ordem do índice, retome o primeiro ticket elegível com as dependências concluídas. TF-16 registra uma avaliação futura e segue suas próprias dependências.
+Ao retomar, confira os estados e evidências das fichas e execute Q0. O verificador compara a tabela com as fichas e informa quantos tickets estão em cada estado. Na ordem do índice, retome o primeiro ticket elegível com as dependências concluídas. O TF-16 registra a avaliação do guia de terminal.

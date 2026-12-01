@@ -17,6 +17,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,6 +46,21 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
     val quality by client.quality.collectAsState()
     val minutes by client.minutes.collectAsState()
     var microphoneError by remember { mutableStateOf<String?>(null) }
+    fun armMicrophone() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED) {
+            microphoneError = "Conceda a permissão de microfone nas configurações do Android."
+            return
+        }
+        val result = runCatching {
+            ContextCompat.startForegroundService(context, Intent(context, MicrophoneService::class.java))
+        }
+        microphoneError = if (result.isFailure) "Abra o app e habilite o microfone novamente." else null
+    }
+    DisposableEffect(room, connection) {
+        if (room.sensorNetwork && !available) armMicrophone()
+        onDispose { if (room.sensorNetwork) MicrophoneService.instance?.disarm() }
+    }
     LaunchedEffect(client) {
         try {
             client.run()
@@ -55,17 +71,7 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
         }
     }
     if (!available) {
-        TextButton(onClick = {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED) {
-                val result = runCatching {
-                    ContextCompat.startForegroundService(context, Intent(context, MicrophoneService::class.java))
-                }
-                microphoneError = if (result.isFailure) "Abra o app e habilite o microfone novamente." else null
-            } else {
-                microphoneError = "Conceda a permissão de microfone acima."
-            }
-        }) { Text("Habilitar microfone da sala") }
+        TextButton(onClick = ::armMicrophone) { Text("Habilitar microfone da sala") }
     } else {
         TextButton(onClick = { MicrophoneService.instance?.disarm() }) { Text("Desabilitar microfone") }
     }
@@ -73,15 +79,16 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
     feedback?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     val view = snapshot
     if (view == null) Text("Sincronizando a sala…") else {
-        if (view.members.groupingBy { it.name }.eachCount().any { it.value > 1 }) {
+        if (!room.sensorNetwork && view.members.groupingBy { it.name }.eachCount().any { it.value > 1 }) {
             Text("Seu aparelho · ${room.deviceId.takeLast(6)}")
         }
-        MeetingControls(view, room.deviceId, room.role == "COORDINATOR", available, capturing, client::command)
+        MeetingControls(view, room.deviceId, room.role == "COORDINATOR", available, capturing,
+            sensorNetwork = room.sensorNetwork, send = client::command)
         if (sensing) Text("Sensoriamento passivo")
-        if (room.role == "COORDINATOR" && view.state == "ACTIVE") {
+        if (!room.sensorNetwork && room.role == "COORDINATOR" && view.state == "ACTIVE") {
             CaptureStatus(quality?.takeIf { it.version == view.version })
         }
-        voice?.takeIf { capturing }?.let { prompt ->
+        voice?.takeIf { capturing && !room.sensorNetwork }?.let { prompt ->
             VoicePromptDialog(prompt) { target, confirm -> client.replyVoice(prompt, target, confirm) }
         }
         minutes?.takeIf { it.version == view.version }?.let { status ->
@@ -98,6 +105,7 @@ internal fun MeetingControls(
     coordinator: Boolean,
     available: Boolean,
     capturing: Boolean,
+    sensorNetwork: Boolean = false,
     send: (String, RoomSnapshot, String?) -> Unit,
 ) {
     var modal by remember(view.version, view.turn, capturing) { mutableStateOf<String?>(null) }
@@ -105,7 +113,8 @@ internal fun MeetingControls(
     val myTurn = view.turn?.takeIf { it.device == device && it.phase == "CURRENT" }
     val speaking = myTurn != null && capturing
     val active = view.state == "ACTIVE"
-    val callerCanTransfer = active && (coordinator || speaking) && (view.turn == null || view.turn.phase == "CURRENT")
+    val callerCanTransfer = !sensorNetwork && active && (coordinator || speaking) &&
+        (view.turn == null || view.turn.phase == "CURRENT")
     val speakerId = view.turn?.takeIf { it.phase == "CURRENT" }?.device
     val speaker = view.members.firstOrNull { it.device == speakerId }
     val displayState = when (view.state) {
@@ -120,11 +129,11 @@ internal fun MeetingControls(
     }
     Text(displayState, style = MaterialTheme.typography.titleLarge)
     Text(when {
-        speaking -> "Microfone ativo · sua vez de falar"
+        speaking -> if (sensorNetwork) "Este microfone está transmitindo" else "Microfone ativo · sua vez de falar"
         view.turn?.phase == "REVOKING" -> "Aguardando confirmação de parada"
         view.turn?.phase == "OFFERED" -> "Aguardando prontidão do microfone"
-        speaker != null -> "Com a palavra: ${speaker.name}"
-        active -> "Sem orador"
+        speaker != null -> if (sensorNetwork) "Outro aparelho está transmitindo" else "Com a palavra: ${speaker.name}"
+        active -> if (sensorNetwork) "Aguardando microfone disponível" else "Sem orador"
         else -> "Microfone desligado"
     })
     if (coordinator) {
@@ -145,7 +154,7 @@ internal fun MeetingControls(
     if (callerCanTransfer) {
         Button(onClick = { modal = "HANDOFF" }) { Text("Passar a palavra") }
     }
-    if (active && speaking && !coordinator) {
+    if (!sensorNetwork && active && speaking && !coordinator) {
         TextButton(onClick = { modal = "RELEASE_TURN" }) { Text("Encerrar minha fala") }
     }
 

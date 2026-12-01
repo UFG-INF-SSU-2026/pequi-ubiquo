@@ -164,7 +164,7 @@ def words_span(words):
 
 def final_page(conn, room, after):
     rows = conn.execute(
-        """SELECT t.turn_id,t.token_version,p.full_name,f.segment_id,f.start_offset,f.end_offset,
+        """SELECT t.turn_id,t.token_version,COALESCE(p.full_name, 'Captação'),f.segment_id,f.start_offset,f.end_offset,
                   f.text_final,f.revision,f.final_sequence
            FROM transcript_segments f JOIN speaking_turns t USING (turn_id)
            JOIN devices d ON (d.room_id,d.device_id)=(t.room_id,t.device_id)

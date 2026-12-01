@@ -22,6 +22,45 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class IngressConnectionTest {
     @Test
+    fun fourSensorMeetingWithAutomaticSource() = runBlocking {
+        val args = InstrumentationRegistry.getArguments()
+        val origin = args.getString("towerOrigin").orEmpty()
+        val ca = args.getString("towerCa").orEmpty()
+        val pairing = args.getString("towerPairingCode").orEmpty()
+        val code = args.getString("towerJoinKey").orEmpty()
+        assumeTrue(origin.isNotBlank() && ca.isNotBlank() && (pairing.isNotBlank() || code.isNotBlank()))
+        val host = pairing.isNotBlank()
+        val client = IngressClient(origin, IngressClient.certificate(Base64.decode(ca, Base64.DEFAULT)))
+        val request = java.util.UUID.randomUUID().toString()
+        val room = if (host) client.createSensorRoom(request, client.pairHost(pairing), null)
+            else client.joinSensorRoom(code, request)
+        assertEquals(host, room.role == "COORDINATOR")
+        val deviceTest = InstrumentationRegistry.getInstrumentation()
+        deviceTest.uiAutomation.grantRuntimePermission(deviceTest.targetContext.packageName, Manifest.permission.RECORD_AUDIO)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                ContextCompat.startForegroundService(activity, Intent(activity, MicrophoneService::class.java))
+            }
+            withSession(client, room, AudioSpool()) { session ->
+                if (host) {
+                    val ready = await(session, "quatro sensores disponíveis") { view ->
+                        view.members.count { it.available } == 4
+                    }
+                    session.command("START", ready)
+                    awaitSpeaking(session, room, -1)
+                    delay(26_000)
+                    session.command("END", checkNotNull(session.snapshot.value))
+                }
+                val closed = withTimeoutOrNull(70_000) {
+                    while (session.snapshot.value?.state != "CLOSED") delay(100)
+                    true
+                }
+                assertTrue("A sala deve concluir a ata", closed == true)
+            }
+        }
+    }
+
+    @Test
     fun joinsRabbitWithTheCertificateIssuedToTheKeystoreKey() {
         val args = InstrumentationRegistry.getArguments()
         val origin = args.getString("towerOrigin").orEmpty()
@@ -41,8 +80,9 @@ class IngressConnectionTest {
             client.create(identity, "ta05-coordinator", client.pair(identity, code))
         }
         assertEquals(role, room.role)
-        if (args.getString("towerFinish") == "meeting") {
-            meeting(client, room)
+        val finish = args.getString("towerFinish")
+        if (finish == "meeting" || finish == "solo") {
+            meeting(client, room, solo = finish == "solo")
             return
         }
         val connection = client.connect(room)
@@ -85,7 +125,7 @@ class IngressConnectionTest {
         }
     }
 
-    private fun meeting(client: IngressClient, room: JoinedRoom) = runBlocking {
+    private fun meeting(client: IngressClient, room: JoinedRoom, solo: Boolean) = runBlocking {
         val tests = InstrumentationRegistry.getInstrumentation()
         tests.uiAutomation.grantRuntimePermission(tests.targetContext.packageName, Manifest.permission.RECORD_AUDIO)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -94,7 +134,19 @@ class IngressConnectionTest {
             }
             val audio = AudioSpool()
             arm()
-            if (room.role == "COORDINATOR") {
+            if (solo) {
+                withSession(client, room, audio) { control ->
+                    val initial = await(control, "coordenador disponível") {
+                        it.members.singleOrNull()?.available == true
+                    }
+                    control.command("START", initial)
+                    awaitSpeaking(control, room, -1)
+                    delay(1200)
+                    control.command("PAUSE", checkNotNull(control.snapshot.value))
+                    await(control, "sala pausada sem titular") { it.state == "PAUSED" && it.turn == null }
+                    assertFalse(MicrophoneService.isCapturing.value)
+                }
+            } else if (room.role == "COORDINATOR") {
                 withSession(client, room, audio) { control ->
                     val initial = await(control, "dois microfones habilitados") {
                         it.members.count { member -> member.available } == 2

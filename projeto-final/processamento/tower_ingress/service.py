@@ -9,6 +9,7 @@ import psycopg
 from cryptography.hazmat.primitives import hashes
 from psycopg.rows import dict_row
 
+from tower_minutes.access import history_key
 from tower_persistence.store import Store
 
 from .credentials import fingerprint_key, pem
@@ -56,6 +57,7 @@ class Ingress:
         return code
 
     def redeem(self, code, profile, key):
+        names = (profile.given_name, profile.family_name) if profile else (None, None)
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM pairing_code WHERE singleton FOR UPDATE").fetchone()
             now = datetime.now(timezone.utc)
@@ -71,7 +73,7 @@ class Ingress:
                        (coordinator_id, certificate_fingerprint, key_fingerprint, given_name, family_name, expires_at)
                        VALUES (%s, %s, %s, %s, %s, %s)""",
                     (identifier, cert.fingerprint(hashes.SHA256()).hex(), fingerprint_key(key),
-                     profile.given_name, profile.family_name, cert.not_valid_after_utc),
+                     *names, cert.not_valid_after_utc),
                 )
                 conn.execute("UPDATE pairing_code SET consumed_at = %s WHERE singleton", (now,))
                 return {
@@ -83,8 +85,11 @@ class Ingress:
         raise Rejected(403, "PAIRING_UNAVAILABLE")
 
     @staticmethod
-    def _request_fingerprint(profile, key_fingerprint, role, title=None):
-        values = [profile.given_name, profile.family_name, key_fingerprint, role, title]
+    def _request_fingerprint(profile, key_fingerprint, role, title=None, duration=None):
+        names = [profile.given_name, profile.family_name] if profile else [None, None]
+        values = [*names, key_fingerprint, role, title]
+        if profile is None:
+            values.append(duration)
         return sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
 
     def _enroll(self, conn, room, device, key, key_fingerprint, request_id, request_fingerprint, notice):
@@ -122,11 +127,12 @@ class Ingress:
             raise Rejected(403, "DEVICE_UNAVAILABLE")
         return entry["device_id"]
 
-    def create_room(self, certificate_fingerprint, request_id, profile, key, title=None):
+    def create_room(self, certificate_fingerprint, request_id, profile, key, title=None, *, duration=None):
         if not certificate_fingerprint:
             raise Rejected(401, "PAIRING_REQUIRED")
         key_fingerprint = fingerprint_key(key)
-        signature = self._request_fingerprint(profile, key_fingerprint, "COORDINATOR", title)
+        signature = self._request_fingerprint(profile, key_fingerprint, "COORDINATOR", title, duration)
+        names = (profile.given_name, profile.family_name) if profile else (None, None)
         with self._connect() as conn:
             coordinator = conn.execute(
                 """SELECT * FROM paired_coordinators
@@ -136,7 +142,7 @@ class Ingress:
             if (not coordinator or coordinator["revoked_at"] or coordinator["expires_at"] <= now
                     or coordinator["key_fingerprint"] != key_fingerprint
                     or (coordinator["given_name"], coordinator["family_name"]) !=
-                    (profile.given_name, profile.family_name)):
+                    names):
                 raise Rejected(403, "PAIRING_UNAVAILABLE")
             room_id = coordinator["room_id"]
             if room_id:
@@ -151,22 +157,53 @@ class Ingress:
                        VALUES (%s, %s, %s)""", (room_id, title, now + timedelta(hours=12)),
                 )
                 self._enroll(conn, room_id, device_id, key, key_fingerprint, request_id, signature, True)
+                if profile is None:
+                    self._create_sensor_room(conn, room_id, device_id, duration)
                 conn.execute("UPDATE paired_coordinators SET room_id = %s WHERE coordinator_id = %s",
                              (room_id, coordinator["coordinator_id"]))
+            join_code = self._join_key(room_id) if profile else conn.execute(
+                "SELECT join_code FROM sensor_rooms WHERE room_id=%s", (room_id,),
+            ).fetchone()["join_code"]
         response = self._publish_authorization(room_id, device_id)
-        response.update(join_key=self._join_key(room_id), state=response.pop("room_state"))
+        response.update(join_key=join_code, history_key=history_key(self.secret, room_id),
+                        state=response.pop("room_state"))
         return response
+
+    @staticmethod
+    def _create_sensor_room(conn, room_id, device_id, duration):
+        for _ in range(32):
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            inserted = conn.execute(
+                """INSERT INTO sensor_rooms (room_id, host_device_id, join_code, duration_seconds)
+                   VALUES (%s,%s,%s,%s) ON CONFLICT (join_code) DO NOTHING""",
+                (room_id, device_id, code, duration),
+            )
+            if inserted.rowcount:
+                return
+        raise Rejected(503, "CODE_UNAVAILABLE")
+
+    def join_by_code(self, code, request_id, key):
+        with self._connect() as conn:
+            room = conn.execute("SELECT room_id FROM sensor_rooms WHERE join_code=%s", (code,)).fetchone()
+        if room is None:
+            raise Rejected(403, "JOIN_UNAVAILABLE")
+        return self.join(room["room_id"], code, request_id, None, key)
 
     def join(self, room_id, join_key, request_id, profile, key):
         key_fingerprint = fingerprint_key(key)
         signature = self._request_fingerprint(profile, key_fingerprint, "PARTICIPANT")
         with self._connect() as conn:
             room = conn.execute(
-                """SELECT r.state, i.join_expires_at FROM rooms r JOIN room_ingress i USING (room_id)
+                """SELECT r.state, i.join_expires_at, s.room_id IS NOT NULL AS sensor_room, s.join_code
+                   FROM rooms r JOIN room_ingress i USING (room_id) LEFT JOIN sensor_rooms s USING (room_id)
                    WHERE r.room_id = %s FOR UPDATE OF r""", (room_id,),
             ).fetchone()
-            if (not room or room["state"] != "WAITING" or room["join_expires_at"] <= datetime.now(timezone.utc)
-                    or not hmac.compare_digest(join_key.encode(), self._join_key(room_id).encode())):
+            states = {"WAITING", "ACTIVE", "PAUSED"} if profile is None else {"WAITING"}
+            if (not room or room["sensor_room"] != (profile is None) or room["state"] not in states
+                    or room["join_expires_at"] <= datetime.now(timezone.utc)):
+                raise Rejected(403, "JOIN_UNAVAILABLE")
+            expected = self._join_key(room_id) if profile else room["join_code"]
+            if not expected or not hmac.compare_digest(join_key.encode(), expected.encode()):
                 raise Rejected(403, "JOIN_UNAVAILABLE")
             device_id = self._replay(conn, room_id, request_id, key_fingerprint, signature)
             if not device_id:
@@ -193,6 +230,11 @@ class Ingress:
             })
         except (OSError, RuntimeError):
             raise Rejected(503, "BROKER_UNAVAILABLE") from None
+        if active:
+            conn.execute(
+                """UPDATE ingress_enrollments SET broker_provisioned_at=clock_timestamp()
+                   WHERE device_id=ANY(%s) AND broker_provisioned_at IS NULL""", (active,),
+            )
         if revoked:
             conn.execute(
                 "UPDATE ingress_enrollments SET broker_revoked_at = clock_timestamp() WHERE device_id = ANY(%s)",
@@ -204,12 +246,14 @@ class Ingress:
             conn.execute("SELECT 1 FROM rooms WHERE room_id = %s FOR UPDATE", (room_id,))
             entry = conn.execute(
                 """SELECT d.participant_id, d.revoked_at, e.certificate_pem, e.expires_at, r.state,
-                          r.coordinator_participant_id, i.join_expires_at
+                          r.coordinator_participant_id, i.join_expires_at, s.room_id IS NOT NULL AS sensor_room
                    FROM devices d JOIN ingress_enrollments e USING (room_id, device_id)
                    JOIN rooms r USING (room_id) JOIN room_ingress i USING (room_id)
+                   LEFT JOIN sensor_rooms s USING (room_id)
                    WHERE d.room_id = %s AND d.device_id = %s""", (room_id, device_id),
             ).fetchone()
-            if entry["revoked_at"] or entry["expires_at"] <= datetime.now(timezone.utc) or entry["state"] != "WAITING":
+            if (not entry or entry["revoked_at"] or entry["expires_at"] <= datetime.now(timezone.utc)
+                    or entry["state"] not in ({"WAITING", "ACTIVE", "PAUSED"} if entry["sensor_room"] else {"WAITING"})):
                 raise Rejected(403, "DEVICE_UNAVAILABLE")
             self._sync_broker(conn, room_id)
         return {

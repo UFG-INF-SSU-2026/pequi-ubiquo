@@ -2,6 +2,10 @@
 
 Resumo para a implementação. Requisitos, decisões e propostas detalhadas estão no [DEARS v2.3 completo](dears/DEARS-v2.3.md). Os [requisitos funcionais](requisitos-funcionais.md), os [requisitos não funcionais](requisitos-nao-funcionais.md) e os [testes](testes-e-evidencias.md) usam os mesmos identificadores em todo o acervo.
 
+Os oito pontos da auditoria e os conflitos com esta revisão estão na [proposta de rede de sensores acústicos](proposta-rede-sensores-acusticos.md).
+
+A [arquitetura da rede de sensores v3](rede-sensores-v3.md) define os contratos e cenários do novo fluxo.
+
 ## Propósito e escopo
 
 O Tower AI coordena a palavra em uma reunião presencial, transcreve a fala autorizada e gera uma ata local. O aplicativo e os sensores distribuídos reagem ao turno, à conectividade e à qualidade da captação. No MVP, uma sala é processada por vez. O roteiro da apresentação usa quatro Androids e dois computadores. Um cenário de até dez aparelhos verifica capacidade em ensaio próprio.
@@ -61,7 +65,9 @@ Exemplo de perfil e aceite. Nome **Maria Eduarda** e Sobrenome **Oliveira Costa*
 | Transcrição e intenção | Whisper large-v3-turbo via faster-whisper/CTranslate2. Janela útil inicial de cerca de 2 s, inferência periódica e janela adaptativa inicial de 6–20 s. O APK substitui hipóteses parciais pela revisão e exibe segmentos finais persistidos. Texto estável alimenta intenção candidata, validada pelo orquestrador. |
 | Persistência | PostgreSQL registra sala, identidades, turnos, segmentos, snapshots, versões e inbox/outbox. PCM admitido fica em armazenamento temporário transacional. Idempotência por mensagem, turno/seq e segmento impede efeitos duplicados. |
 | Dreno e ata | Reconciliar corte de cada turno, aguardar finais persistidos e sinalizar lacunas. O Qwen2.5-7B-Instruct sintetiza o snapshot final localmente. Validar estrutura, conteúdo e referências. Persistir metadados, completude, versão e hash do PDF. |
-| Consulta e exportação | APK recebe estado autorizado. Salvar o PDF é operação local da aplicação no computador gerador. Histórico e correções de ata produzem versões rastreáveis, conforme escopo de acesso e retenção. |
+| Consulta e exportação | A chave de histórico entregue ao coordenador na criação autoriza consulta, exportação e publicação de correções da própria sala no computador de processamento. Cada correção gera um novo PDF com vínculo à versão anterior. |
+
+Após o encerramento, o áudio é retido por 1 dia, a transcrição separada por 7 dias e as atas por 90 dias. A telemetria de captação é temporária e tem limite de 1 dia. A transcrição incorporada no PDF segue os 90 dias da ata para preservar o PDF publicado e seu SHA-256. [Decisão e verificação](tickets/TF-13-historico-e-retencao.md)
 
 A entrega ao broker, o ACK do consumidor após persistência e o recibo de admissão durável à origem têm significados distintos. O TF-06 estabiliza a semântica de corte e validade do turno. O TF-08 define o que o APK pode retransmitir e o que o sistema registra como lacuna.
 

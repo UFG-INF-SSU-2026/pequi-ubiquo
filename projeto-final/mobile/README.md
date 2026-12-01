@@ -1,8 +1,8 @@
 # Mobile Android
 
-APK nativo em Kotlin e Jetpack Compose para Android 10 ou superior, com ID `br.ufg.towerai.finalapp`. O perfil local conserva Nome e Sobrenome separados. A primeira abertura exige os dois campos e prepara uma chave P-256 que fica no Android Keystore. A ciência de captação antecede a entrada na sala e a permissão de microfone é solicitada por ação na tela.
+APK nativo em Kotlin e Jetpack Compose para Android 10 ou superior, com ID `br.ufg.towerai.finalapp`. O fluxo v3 começa com **Criar** e **Conectar**, sem cadastro nominal. Uma chave P-256 no Android Keystore identifica tecnicamente o aparelho. A ciência de captação é registrada na primeira utilização aplicável e a permissão de microfone é solicitada nos fluxos de criação e ingresso.
 
-O APK age conforme o estado oficial e confirma atuação após o microfone estar pronto para o token vigente. No modo passivo, calcula RMS/VAD no aparelho e envia apenas os indicadores. Na ambiguidade, recebe candidatos em sua fila de controle somente se originou o pedido como titular.
+O APK informa a qualidade da captação enquanto disponível. O processador escolhe a fonte e autoriza o envio de PCM por um aparelho de cada vez. Os sensores passivos enviam somente as medições locais. [Arquitetura v3](../docs/rede-sensores-v3.md)
 
 Trilha inicial [perfil Android](../docs/tickets/TF-04-perfil-android.md), [ingresso integrado](../docs/tickets/TF-05-ingresso-certificado.md), [controles e microfone](../docs/tickets/TF-07-controles-android.md), [captura e transporte](../docs/tickets/TF-08-audio-duravel.md).
 
@@ -15,17 +15,17 @@ A estrutura reutiliza as versões e o Gradle Wrapper do Marco 4. Prepare JDK 17 
 .\gradlew.bat :app:connectedDebugAndroidTest
 ```
 
-Em Linux ou macOS, use `bash gradlew` com as mesmas tarefas. O teste instrumentado usa dados fictícios e verifica bloqueio inicial, nome composto, reabertura e assinatura com a mesma chave não exportável.
+Em Linux ou macOS, use `bash gradlew` com as mesmas tarefas. O teste instrumentado verifica as duas ações iniciais, a persistência da ciência e a chave de aparelho não exportável.
 
 ## Conectar à sala
 
-Importe o certificado público da CA de confiança e informe a origem HTTPS do computador de processamento, incluindo a porta. O coordenador seleciona **Coordenação**, informa o código presencial e cria a sala. O participante informa o ID e a chave recebidos do coordenador. Depois de obter a credencial, use **Conectar ao RabbitMQ**. O APK verifica o SAN do host de cada serviço, assina o CSR no Keystore e usa o certificado de sessão em AMQPS com SASL EXTERNAL. O endereço AMQPS vem da resposta HTTPS autenticada.
+Importe o certificado público da CA de confiança e informe a origem HTTPS do processamento, incluindo a porta. No celular responsável, toque em **Criar**, informe o código de pareamento mostrado pelo computador e crie a sala. Nos demais aparelhos, toque em **Conectar** e informe o código de seis dígitos mostrado pelo criador. A conexão AMQPS ocorre em segundo plano após o ingresso HTTPS. O aplicativo confirma a conexão ou orienta uma nova tentativa.
 
 Ao configurar a bancada, use os procedimentos dos dois hosts e verifique primeiro com dados de teste. [Processamento](../processamento/README.md) · [RabbitMQ](../broker/README.md)
 
 ## Controle da reunião
 
-Depois de conectar ao broker, conceda a permissão e toque em **Habilitar microfone da sala** com o APK visível. O serviço Android exibe uma notificação. O coordenador inicia, pausa, retoma e finaliza a reunião. O titular vigente pode passar a palavra pelo seletor. O participante titular pode confirmar **Encerrar minha fala**, devolvendo ao coordenador elegível. O painel atualiza a vez de falar quando o orquestrador recebe a confirmação de captura pronta.
+Conceda a permissão de microfone ao preparar o ingresso. O serviço Android se habilita ao abrir a sala e exibe uma notificação. O celular criador inicia, pausa, retoma e finaliza manualmente. A duração opcional configurada na criação permite encerrar por tempo de reunião ativa. O painel mostra se o próprio aparelho está enviando áudio. A fala é transcrita como conteúdo da reunião.
 
 O serviço conclui a parada da captura antes de confirmar a revogação. Tela bloqueada, perda de permissão, desconexão e expiração do lease invalidam a captura. O retorno usa sincronização da sala e uma nova concessão. [Controle da sala](../docs/tickets/TF-06-controle-de-turno.md) · [Controles Android](../docs/tickets/TF-07-controles-android.md)
 

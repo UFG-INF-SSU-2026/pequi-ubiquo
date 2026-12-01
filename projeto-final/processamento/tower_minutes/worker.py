@@ -110,15 +110,26 @@ class RoomMinutes:
 
 
 def serve(repository, endpoint, ca, files, model):
+    from .retention import discard_expired
+
     rooms = {}
     retry = {}
     store = repository.store
+    next_retention = 0
     with (psycopg.connect(store.dsn, autocommit=True) as db, store.session(),
           ThreadPoolExecutor(max_workers=1, thread_name_prefix="tower-minutes") as executor):
         if not db.execute("SELECT pg_try_advisory_lock(744356226)").fetchone()[0]:
             raise RuntimeError("Já existe um worker de atas neste banco")
         try:
             while True:
+                if time.monotonic() >= next_retention:
+                    try:
+                        failures = discard_expired(repository)
+                        if failures:
+                            logging.warning("Ainda há %s PDFs expirados a remover.", failures)
+                    except psycopg.Error:
+                        logging.warning("Descarte das atas adiado. Nova tentativa em um minuto.")
+                    next_retention = time.monotonic() + 60
                 known = {row[0] for row in db.execute(
                     """SELECT f.room_id FROM room_finalizations f JOIN room_ingress i USING (room_id)
                        WHERE f.stage='BUILDING'""",
@@ -164,7 +175,7 @@ def main():
     if endpoint.scheme != "amqps" or not endpoint.hostname or endpoint.username or endpoint.password:
         raise ValueError("Configure uma origem AMQPS sem credenciais")
     files = (Path(os.environ["TOWER_MINUTES_CERT"]), Path(os.environ["TOWER_MINUTES_KEY"]))
-    root = Path(os.environ.get("TOWER_MINUTES_DIR", artifact_root()))
+    root = artifact_root()
     serve(Minutes(Store(os.environ["TOWER_DATABASE_URL"]), root), endpoint, Path(os.environ["TOWER_AMQP_CA"]),
           files, LocalMinutes(os.environ.get("TOWER_MINUTES_MODEL_URL", "http://127.0.0.1:8080")))
 

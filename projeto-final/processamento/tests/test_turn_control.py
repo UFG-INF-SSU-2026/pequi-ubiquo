@@ -105,6 +105,23 @@ class RoomControlTests(PostgresFixture):
                                           (turn["turn_id"],)).fetchone(), (3, 0))
         self.assertEqual(durable_receipt([0, 2], 3), (0, [(1, 1), (3, 3)]))
 
+    def test_concurrent_pause_and_end_close_only_the_current_version(self):
+        self.activate(self.coord)
+        version = self.snapshot()["room_version"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = dict(zip(("PAUSE", "END"), pool.map(
+                lambda action: self.command(self.coord, action, expected_room_version=version),
+                ("PAUSE", "END"),
+            )))
+        self.assertCountEqual(results.values(), ["ACCEPTED", "STALE_STATE"])
+        if results["END"] == "STALE_STATE":
+            self.assertEqual(self.snapshot()["state"], "PAUSED")
+            self.assertEqual(self.command(self.coord, "END"), "ACCEPTED")
+        turn = self.snapshot()["turn"]
+        self.assertEqual(self.ack(self.coord, turn, "ACK_REVOKED", last_attempted_chunk_seq=-1), "ACCEPTED")
+        self.assertEqual(self.snapshot()["state"], "FINALIZING")
+        self.assertIsNone(self.snapshot()["turn"])
+
     def test_pause_and_restart_preserve_text_and_require_new_authorization(self):
         turn = self.activate(self.coord)
         self.store.apply_once(self.room, "test", "final-" + self.room,

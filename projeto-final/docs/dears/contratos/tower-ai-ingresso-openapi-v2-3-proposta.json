@@ -321,6 +321,11 @@
                 "type": "string",
                 "format": "date-time"
               },
+              "history_key": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}[.][a-f0-9]{32}$",
+                "description": "Chave privada da coordenação para acesso ao histórico local desta sala."
+              },
               "state": {
                 "type": "string",
                 "const": "WAITING"
@@ -329,6 +334,7 @@
             "required": [
               "join_key",
               "join_expires_at",
+              "history_key",
               "state"
             ]
           }

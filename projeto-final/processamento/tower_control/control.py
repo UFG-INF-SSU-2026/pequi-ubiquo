@@ -8,6 +8,7 @@ from tower_intent import commands as voice
 from tower_minutes import finalize
 
 from . import audio, sensing
+from .selection import Reading, SelectionPolicy, SourceSelection
 
 
 LEASE_MS = 6000
@@ -31,10 +32,12 @@ def durable_receipt(sequences, last_attempted):
 
 
 class RoomControl:
-    def __init__(self, store, clock=lambda: datetime.now(timezone.utc)):
+    def __init__(self, store, clock=lambda: datetime.now(timezone.utc), selection_policy=SelectionPolicy()):
         self.store = store
         self.clock = clock
         self.monitors = {}
+        self.selection_policy = selection_policy
+        self.selectors = {}
 
     def _connect(self):
         return self.store.connection()
@@ -113,7 +116,15 @@ class RoomControl:
         with self._connect() as conn:
             state = RoomState(conn, room_id, now)
             member = state.members.get(device)
-            if (not state.passive_allowed(device) or not member or member["session_id"] != reading["session_id"]
+            if reading["schema_version"] == 3:
+                active = state.turn and state.turn["device_id"] == device and state.turn["phase"] == "CURRENT"
+                if (not state.sensor or state.room["state"] != "ACTIVE" or not state.eligible(device)
+                        or member["session_id"] != reading["session_id"]
+                        or state.room["room_version"] != reading["room_version"]
+                        or (reading["sensor_mode"] == "ACTIVE_CAPTURE") != bool(active)):
+                    return False
+                return self._selector(room_id).record(device, Reading.from_payload(reading, now))
+            if (state.sensor or not state.passive_allowed(device) or not member or member["session_id"] != reading["session_id"]
                     or state.room["room_version"] != reading["room_version"]):
                 return False
         self._monitor(room_id).passive(device, reading["session_id"], reading["rms_dbfs"],
@@ -122,6 +133,11 @@ class RoomControl:
                                        reading["room_version"])
         return True
 
+    def _selector(self, room_id):
+        if room_id not in self.selectors:
+            self.selectors[room_id] = SourceSelection(self.selection_policy)
+        return self.selectors[room_id]
+
     def receive_intent(self, room_id, message):
         identifier = message.get("message_id")
         correlation = message.get("correlation_id")
@@ -129,10 +145,11 @@ class RoomControl:
                 or not isinstance(correlation, str) or not 1 <= len(correlation) <= 96
                 or identifier != f"{correlation}:result"):
             return "INVALID"
-        accepted, result = self.store.apply_once(
-            room_id, "voice", identifier,
-            lambda tx: voice.accept_result(RoomState(tx.conn, room_id, self.clock(), tx), message),
-        )
+        def apply(tx):
+            state = RoomState(tx.conn, room_id, self.clock(), tx)
+            return "REJECTED" if state.sensor else voice.accept_result(state, message)
+
+        accepted, result = self.store.apply_once(room_id, "voice", identifier, apply)
         return result if accepted else "DUPLICATE"
 
     def receive_minutes(self, room_id, route, message):
@@ -152,11 +169,15 @@ class RoomControl:
             conn.execute("SELECT 1 FROM rooms WHERE room_id=%s FOR UPDATE", (room_id,))
             state = RoomState(conn, room_id, self.clock(), RoomTransaction(conn, room_id))
             audio.expire_replays(state)
+            state.expire_meeting()
             if (state.turn and state.turn["phase"] in {"CURRENT", "OFFERED"}
                     and state.turn["lease_deadline"] <= state.now):
                 state.begin_revoke(None)
                 state.broadcast()
-            voice.collect(state)
+            if state.sensor:
+                self._select_source(state)
+            else:
+                voice.collect(state)
             finalize.advance(state)
             monitors = {key: member["session_id"] for key, member in state.members.items()
                         if state.passive_allowed(key)}
@@ -171,6 +192,34 @@ class RoomControl:
                                 if state.is_coordinator(key) and member["seen_at"] is not None
                                 and member["seen_at"] >= state.now - PRESENCE_MAX_AGE), None)
             return coordinator, condition, count, current, state.room["room_version"], state.now
+
+    def _select_source(self, state):
+        room_id = state.room_id
+        turn = state.turn
+        if (turn and turn["phase"] == "REVOKING"
+                and state.now >= turn["lease_deadline"] + timedelta(seconds=1)):
+            state.finish_revoke(turn["last_reported_seq"], turn["last_reported_seq"], False)
+            state.broadcast()
+            turn = state.turn
+        if state.room["state"] != "ACTIVE":
+            self.selectors.pop(room_id, None)
+            return
+        if turn and turn["phase"] != "CURRENT":
+            return
+        available = {key: member["session_id"] for key, member in state.members.items() if state.eligible(key)}
+        current = turn["device_id"] if turn else None
+        if current and current not in available:
+            state.begin_revoke(None)
+            state.broadcast()
+            return
+        target = self._selector(room_id).choose(current, available, state.room["room_version"], state.now,
+                                                state.sensor["last_source_change_at"])
+        if target:
+            if turn:
+                state.begin_revoke(target)
+            else:
+                state.grant(target)
+            state.broadcast()
 
     def recover(self, room_id):
         def apply(tx):
@@ -189,6 +238,7 @@ class RoomState:
         self.tx = tx
         with conn.cursor(row_factory=dict_row) as cursor:
             self.room = cursor.execute("SELECT * FROM rooms WHERE room_id=%s", (room_id,)).fetchone()
+            self.sensor = cursor.execute("SELECT * FROM sensor_rooms WHERE room_id=%s", (room_id,)).fetchone()
             self.turn = cursor.execute("SELECT * FROM speaking_turns WHERE turn_id=%s",
                                        (self.room["current_turn_id"],)).fetchone()
             people = cursor.execute(
@@ -196,12 +246,15 @@ class RoomState:
                    FROM devices d JOIN participants p USING (room_id, participant_id)
                    LEFT JOIN room_presence pr USING (room_id, device_id)
                    LEFT JOIN ingress_enrollments e USING (room_id, device_id)
-                   WHERE d.room_id=%s AND d.revoked_at IS NULL AND (e.expires_at IS NULL OR e.expires_at > %s)
+                   WHERE d.room_id=%s AND d.revoked_at IS NULL
+                     AND (e.device_id IS NULL OR (e.broker_provisioned_at IS NOT NULL AND e.expires_at > %s))
                    ORDER BY p.full_name, d.device_id""", (room_id, now),
             ).fetchall()
         self.members = {person["device_id"]: person for person in people}
 
     def is_coordinator(self, device):
+        if self.sensor:
+            return device == self.sensor["host_device_id"]
         return self.members[device]["participant_id"] == self.room["coordinator_participant_id"]
 
     def eligible(self, device):
@@ -217,19 +270,44 @@ class RoomState:
         return {
             "room_version": self.room["room_version"], "state": self.room["state"],
             "turn": {name: self.turn[name] for name in names} if self.turn else None,
-            "members": [{"device_id": key, "name": member["full_name"], "available": self.eligible(key),
+            "members": [{"device_id": key, "name": member["full_name"] or "Aparelho", "available": self.eligible(key),
                          "role": "COORDINATOR" if self.is_coordinator(key) else "PARTICIPANT"}
                         for key, member in self.members.items()],
         }
 
     def transition(self, state=None, turn_id=None, pending=None):
         state = state or self.room["state"]
+        if self.sensor and state != self.room["state"]:
+            elapsed = self.active_time_ms()
+            started = self.now if state == "ACTIVE" else None
+            code = None if state == "FINALIZING" else self.sensor["join_code"]
+            self.conn.execute(
+                "UPDATE sensor_rooms SET active_elapsed_ms=%s, active_since=%s, join_code=%s WHERE room_id=%s",
+                (elapsed, started, code, self.room_id),
+            )
+            self.sensor.update(active_elapsed_ms=elapsed, active_since=started, join_code=code)
         version = self.tx.transition(self.room["room_version"], state, turn_id)
         pending_session = self.members[pending]["session_id"] if pending else None
         self.conn.execute("UPDATE rooms SET pending_device_id=%s, pending_session_id=%s WHERE room_id=%s",
                           (pending, pending_session, self.room_id))
         self.room.update(state=state, room_version=version, current_turn_id=turn_id,
                          pending_device_id=pending, pending_session_id=pending_session)
+
+    def active_time_ms(self):
+        start = self.sensor["active_since"]
+        current = max(0, int((self.now - start).total_seconds() * 1000)) if start else 0
+        return self.sensor["active_elapsed_ms"] + current
+
+    def end(self, device, *, verbal=False, timed=False):
+        self.begin_revoke(None, "FINALIZING")
+        finalize.start(self, device, verbal=verbal, timed=timed)
+
+    def expire_meeting(self):
+        if self.sensor and self.room["state"] == "ACTIVE":
+            duration = self.sensor["duration_seconds"]
+            if duration is not None and self.active_time_ms() >= 1000 * duration:
+                self.end(self.sensor["host_device_id"], timed=True)
+                self.broadcast()
 
     def notify(self, device, command, event_id=None, **fields):
         event_id = event_id or uuid4().hex
@@ -258,6 +336,10 @@ class RoomState:
                          session_id=member["session_id"], grant_message_id=grant_id,
                          revoke_message_id=None, lease_deadline=deadline)
         self.transition(state, turn_id)
+        if self.sensor:
+            self.conn.execute("UPDATE sensor_rooms SET last_source_change_at=%s WHERE room_id=%s",
+                              (self.now, self.room_id))
+            self.sensor["last_source_change_at"] = self.now
         self.notify(device, "GRANT_TOKEN", grant_id, turn_id=turn_id, token_version=token,
                     lease_duration_ms=LEASE_MS, correlation_id=member["nonce"], session_id=member["session_id"])
 
@@ -280,6 +362,10 @@ class RoomState:
         action = message.get("action")
         if action == "GET_STATE":
             return "ACCEPTED"
+        if self.sensor and (voice_confirmed or not isinstance(action, str) or action not in {
+            "START", "PAUSE", "RESUME", "END", finalize.RETRY_ACTION, finalize.PARTIAL_ACTION,
+        }):
+            return "REJECTED"
         version = message.get("expected_room_version")
         if type(version) is not int or version != self.room["room_version"]:
             return "STALE_STATE"
@@ -294,7 +380,7 @@ class RoomState:
         if (action, state) in {("START", "WAITING"), ("RESUME", "PAUSED")} and not turn:
             if not self.eligible(device):
                 return "TARGET_UNAVAILABLE"
-            if action == "RESUME" and self.conn.execute(
+            if not self.sensor and action == "RESUME" and self.conn.execute(
                 """SELECT 1 FROM speaking_turns t WHERE t.room_id=%s AND
                      (t.capture_tail_unknown OR EXISTS (
                        SELECT 1 FROM capture_gaps g WHERE g.turn_id=t.turn_id
@@ -306,8 +392,7 @@ class RoomState:
         elif action == "PAUSE" and state == "ACTIVE":
             self.begin_revoke(None, "PAUSED")
         elif action == "END" and state in {"WAITING", "ACTIVE", "PAUSED", "RECOVERING"}:
-            self.begin_revoke(None, "FINALIZING")
-            finalize.start(self, device, verbal=voice_confirmed)
+            self.end(device, verbal=voice_confirmed)
         elif action in {"HANDOFF", "RECLAIM_TOKEN", "RELEASE_TURN"} and state == "ACTIVE":
             return self.transfer(device, coordinator, action, message)
         else:

@@ -20,11 +20,12 @@ def job(conn, room):
         return cursor.execute("SELECT * FROM room_finalizations WHERE room_id=%s", (room,)).fetchone()
 
 
-def start(state, device, *, verbal):
+def start(state, device, *, verbal, timed=False):
+    reason = "TIMER" if timed else "VERBAL_COMMAND_CONFIRMED" if verbal else "MANUAL"
     state.conn.execute(
         """INSERT INTO room_finalizations (room_id,requested_at,ended_by,requested_device_id,stage)
            VALUES (%s,%s,%s,%s,'DRAINING') ON CONFLICT (room_id) DO NOTHING""",
-        (state.room_id, state.now, "VERBAL_COMMAND_CONFIRMED" if verbal else "MANUAL", device),
+        (state.room_id, state.now, reason, device),
     )
     state.conn.execute("UPDATE rooms SET ended_at=COALESCE(ended_at,%s) WHERE room_id=%s",
                        (state.now, state.room_id))
@@ -139,8 +140,8 @@ def _freeze(state, current, turns, losses, *, authorized_by=None):
         "room_id": room, "title": label[0] if label and label[0] else "Ata da reunião",
         "started_at": min(started, current["requested_at"]).isoformat(),
         "ended_at": current["requested_at"].isoformat(), "ended_by": current["ended_by"],
-        "coordinator": dict(names)[state.room["coordinator_participant_id"]],
-        "participants": [name for _, name in names], "net_audio_ms": size // 32, "losses": losses,
+        "coordinator": dict(names)[state.room["coordinator_participant_id"]] or "Aparelho responsável",
+        "participants": [name for _, name in names if name], "net_audio_ms": size // 32, "losses": losses,
         "turns": [{"turn_id": turn["turn_id"], "last_chunk_seq": turn["cut_seq"]} for turn in turns],
     }
     if authorized_by:
@@ -150,7 +151,7 @@ def _freeze(state, current, turns, losses, *, authorized_by=None):
     conn.execute(
         """INSERT INTO snapshot_segments (room_id,snapshot_id,position,turn_id,segment_id,speaker_name)
            SELECT %s,%s,(row_number() OVER (ORDER BY t.token_version,f.start_offset,f.final_sequence)-1)::int,
-                  f.turn_id,f.segment_id,p.full_name
+                  f.turn_id,f.segment_id,COALESCE(p.full_name, 'Captação')
            FROM transcript_segments f JOIN speaking_turns t USING (turn_id)
            JOIN devices d ON (d.room_id,d.device_id)=(t.room_id,t.device_id)
            JOIN participants p ON (p.room_id,p.participant_id)=(d.room_id,d.participant_id)

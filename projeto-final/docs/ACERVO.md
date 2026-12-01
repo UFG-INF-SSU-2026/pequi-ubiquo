@@ -40,6 +40,11 @@ O índice dos tickets liga cada requisito ao passo de construção e aos cenári
 | [Testes automatizados](testes-automatizados.md) | Estratégia, executores, dados de teste, relatório e critérios de qualidade por ticket. |
 | [Protocolo de execução](protocolo-de-execucao.md) | Checklists de início, construção e encerramento, com registro de Q0 e dos testes de cada ticket. |
 | [Compilado dos tickets](tickets/README.md) | Origem, dependências, sequência e matriz de rastreabilidade dos passos de construção. |
+| [Auditoria para a próxima sessão](auditoria-proxima-sessao.md) | Oito pendências da última utilização da versão gerada. |
+| [Proposta de rede de sensores acústicos](proposta-rede-sensores-acusticos.md) | Criação e ingresso sem cadastro nominal, seleção de microfone e revisão dos oito pontos da auditoria. |
+| [Plano de implementação da rede de sensores acústicos](plano-implementacao-rede-sensores-acusticos.md) | Etapas de arquitetura, implementação, verificação e empacotamento da nova build. |
+| [Arquitetura da rede de sensores v3](rede-sensores-v3.md) | Contratos de ingresso, medição de qualidade, ciclo da sala e rastreabilidade da migração. |
+| [Relatório de implementação e ensaio v3](relatorio-ensaio-auditoria.md) | Resultados dos oito pontos, quatro Androids, cobertura da troca de microfone e pacotes 0.2.0-alpha.1. |
 
 ## Cobertura da especificação no repositório
 

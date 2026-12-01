@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Em andamento |
 | Área | docs e todos os módulos |
 | Depende de | [TF-14](TF-14-recuperacao-e-medicao.md) |
 | Rastreabilidade | RF01, RF02, RF04, RF05, RF06, RF07, RF08, RF09, RF12, RF13, RF14, RF16, RF17, RF19, RF20, RF21, RNF01, RNF03, RNF04, RNF05, RNF09, RNF12, RNF13, RNF14, RNF16 |
@@ -33,4 +33,28 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+A preparação local começou em 30/11/2026 sobre `d975e41` com as mudanças do TF-13. A compilação offline do APK debug e do APK instrumentado passou. Após iniciar dois emuladores Android 15, a instrumentação passou oito testes. Nenhum celular físico apareceu no ADB. A revisão candidata definitiva, a implantação nos computadores da sala e o aceite físico aguardam os resultados do TF-14. A fonte inicial do artigo reúne arquitetura, método, resultados de bancada e rastreabilidade do feedback. A compilação local do artigo ficou pendente porque o Tectonic estava sem o pacote de recursos em cache. A formatação para submissão e as medições da LAN ficam para o fechamento. [Artigo em preparação](../artigo.tex)
+
+Antes do ensaio, registre o commit candidato e o SHA-256 dos APKs e dos pesos locais. Anote modelo, versão do Android, IP e papel dos quatro aparelhos, além dos endereços e SANs do broker e do processamento. Instale dependências, modelos e certificados antes de desligar a WAN. Com a WAN desativada, verifique que o HTTPS e o AMQPS continuam acessíveis pela LAN e execute os casos abaixo com a mesma versão.
+
+| Cenário | Evidência a coletar | Resultado físico |
+| --- | --- | --- |
+| AC01 | Pareamento, ciência de captação, entrada de três participantes e teste de credencial recusada. | Pendente |
+| AC02 | Início, pausa, retomada e exclusão mútua de captura. | Pendente |
+| AC03 | Passagem pela tela, confirmação de fim de fala e retorno ao coordenador. | Pendente |
+| AC04 | Comando por voz, nome incompleto, homônimo e seleção privada. | Pendente |
+| AC05 | Primeira parcial, p95 de exibição, final e recuperação após reconexão. | Pendente |
+| AC06 | Aviso de possível falha de captação e intervenção do coordenador. | Pendente |
+| AC07 | Dreno, completude, PDF salvo localmente e conferência do conteúdo. | Pendente |
+| AC08 | Reabrir depois do reinício. Comparar hash original, publicar correção e verificar histórico e retenção. | Pendente |
+| AC09 | Queda de Wi-Fi ou reinício, outbox, lacunas e ausência de duplicação de titulares. | Pendente |
+| AC10 | Séries de latência, fila, CPU, GPU, VRAM e bateria com o inventário da execução. | Pendente |
+| AC11 | Registro da WAN desligada desde antes do ingresso até o PDF, com tráfego local em operação. | Pendente |
+
+Use dados de ensaio, omita chaves das gravações e vincule arquivos de evidência por cenário. Feche o artigo e o material da demonstração com os resultados efetivamente observados e relacione o feedback da disciplina a mudança, evidência e situação. [Roteiro de aceite](../testes-e-evidencias.md) · [Rubrica e fio da demonstração](../dears/DEARS-v2.3.md)
+
+O aceite pode ser automatizado nos quatro celulares físicos e nos dois computadores da sala. Reaproveite a instrumentação nos aparelhos e as verificações de estado, permissões, dreno, versões, hash e desempenho. O roteiro pode pausar para desligar a WAN, confirmar a configuração da LAN, induzir as condições acústicas e avaliar o conteúdo da ata contra uma pauta conhecida. Use os endereços LAN durante todo o fluxo AC11. Um ensaio de bancada por loopback continua como evidência Q3–Q5 dos casos exercitados, com o resultado da LAN registrado na tabela de aceite.
+
+O executor `ensaiar.py sala tf15` registra evidência por cenário, pede confirmação da WAN desligada antes do ingresso e ao aprovar AC11 e compara os hashes dos PDFs exportados em AC07 e AC08. Em bancada, o executor interrompeu a abertura do modo sala quando o ADB não listou os quatro celulares. Uma simulação com entradas controladas verificou a gravação dos onze resultados e os dois registros de confirmação da WAN. O aceite físico continua pendente. [Comandos e formato das evidências](../testes-e-evidencias.md#preparação-e-ordem-do-ensaio-integrado)
+
+A bancada com quatro clientes Python passou no ingresso com identidades distintas, na recuperação após falha de renderização, na confirmação individual de ata completa e na exportação pelo histórico com o SHA-256 original. O resultado acrescenta cobertura para AC01, AC07 e AC08 com áudio sintético e comunicação local. A disponibilidade atual de equipamentos permite somente simulações. [Ensaio e comando para repetição](../testes-e-evidencias.md#ensaio-com-quatro-clientes-simulados)

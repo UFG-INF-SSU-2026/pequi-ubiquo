@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Em andamento |
 | Área | mobile, broker e processamento |
 | Depende de | [TF-05](TF-05-ingresso-certificado.md), [TF-10](TF-10-intencao-e-nomes.md), [TF-11](TF-11-sensoriamento-passivo.md), [TF-13](TF-13-historico-e-retencao.md) |
 | Rastreabilidade | RF04, RF10, RF11, RF12, RF17, RNF02, RNF04, RNF06, RNF07, RNF08, RNF09, RNF10, RNF12, RNF13, RNF15, RNF16 |
@@ -34,4 +34,19 @@ Registrar o comando executado, a configuração do ambiente de teste e o relató
 
 ## Registro de execução
 
-Registrar ajustes aprovados, revisão, comando ou procedimento, ambiente, resultado e link da evidência quando o trabalho for executado. [Acervo](../ACERVO.md) · [Cenários de teste](../testes-e-evidencias.md) · [Índice de tickets](README.md)
+A bancada de 30/11/2026 usou PostgreSQL 18.7 e RabbitMQ 4.4.1 em contêineres descartáveis. O ensaio do broker verificou a reentrega de uma mensagem sem ACK após reinício e a persistência após confirmação de publicação. A suíte de processamento exercita falha de publicação após commit, reenvio de áudio com lacunas, reinício da transcrição, mTLS, revogação e conflito entre PAUSE e END na mesma versão da sala.
+
+O ensaio de regressão com Whisper local e Android 15 emulado mediu p95 de 2,454 s até a primeira parcial (3 repetições da mesma amostra sintética), p95 contínuo de 381 ms (36 parciais) e pico de uma mensagem de backlog (48 observações). A incerteza de relógio estimada foi de 11,7 ms. O ensaio com dois emuladores confirmou transferência, retomada e PCM entregue à fila de transcrição. As métricas da bancada usam comunicação por loopback e ainda precisam ser aferidas na LAN física.
+
+| Condição na sala | O que registrar |
+| --- | --- |
+| LAN saudável com quatro Androids | Registrar o tempo desde o início da fala até a primeira parcial no APK, do fim do áudio de cada segmento até sua exibição e da intenção validada até o ACK de microfone pronto. Comparar p95 contínuo com 3 s e p95 de handoff com 2 s. |
+| Perda temporária de Wi-Fi do titular | Anotar início e fim da interrupção. Registrar perda da concessão, reconexão, nova autorização, prefixo admitido e lacunas recuperáveis e irrecuperáveis. |
+| Reinício individual do broker e do processamento | Repetir com PCM em trânsito, registrar profundidade da fila e mensagens sem ACK, correlacionar reentregas e verificar se há um único titular e um único segmento para cada ID final. |
+| Captação passiva e capacidade | Levantar alertas corretos, falsos alertas, disponibilidade dos sensores, bateria inicial e final por aparelho e séries de CPU, GPU, VRAM e fila nos hosts. Repetir com até dez aparelhos se houver disponibilidade e registrar o total usado. |
+
+Completar os campos de cada execução com revisão, identificação do hardware, versões, condição de rede, duração e número de amostras. Medir em relógio monotônico dentro de cada processo. Para diferenças entre Android e processamento, registrar desvio, ida e volta e incerteza da amostra usada na sincronização. Reportar LAN saudável e recuperação separadamente e calcular p95 pelo posto `ceil(0,95 × n)` em cada amostra ordenada. Os relatórios da bancada anterior podem apoiar a comparação. [Instrumentação de transcrição](../../processamento/tests/ta09_metrics.py) · [Cenários de teste](../testes-e-evidencias.md)
+
+Para automatizar o ensaio, reaproveite os testes de integração de falhas, o corpus de voz e o coletor de métricas. Os testes existentes de ingresso e exibição usam `adb reverse` para comunicar com serviços de loopback. Para medir na LAN da sala, execute o aplicativo com os endereços reais do broker e do processamento. O ADB pode acionar o APK e coletar evidências. O roteiro pode programar os reinícios dos serviços de ensaio e pausar para a preparação dos aparelhos, corte de Wi-Fi e reprodução da fala no ambiente. Registre o instante de cada intervenção junto com a origem das métricas. [Integração Android e transcrição](../../processamento/tests/test_ingress_transport.py)
+
+O executor `ensaiar.py sala tf14` guia a LAN saudável, a queda de Wi-Fi, os reinícios e o ensaio de captação. Ele coleta inventário e bateria pelo ADB, testa as portas TCP a partir do computador de ensaio e calcula p95 a partir do CSV coletado na sala, agrupando as amostras por condição. O operador realiza os reinícios e demais intervenções físicas. O Codex implementou o executor e os sete testes controlados, que passaram em `python -B -m unittest discover -s tests -p test_acceptance_runner.py -v` no diretório de processamento. [Comandos e formato das evidências](../testes-e-evidencias.md#preparação-e-ordem-do-ensaio-integrado)

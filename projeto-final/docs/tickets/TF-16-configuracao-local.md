@@ -2,7 +2,7 @@
 
 | Metadado | Valor |
 | --- | --- |
-| Estado | A fazer |
+| Estado | Concluído |
 | Área | processamento e broker |
 | Depende de | [TF-03](TF-03-broker.md), [TF-05](TF-05-ingresso-certificado.md) |
 | Rastreabilidade | RNF01, RNF03, RNF06, RNF09 |
@@ -14,7 +14,7 @@ A troca de computador ou de rede pode exigir que o operador configure novamente 
 
 ## Entrega
 
-Investigar uma configuração local para localizar o broker, conferir a comunicação e orientar o vínculo entre conexões e identidades. Validar a experiência com o responsável antes de fixar interface, campos, armazenamento ou ativação. Este ticket registra a pauta da conversa. O desenho detalhado será aprovado quando a ficha for executada.
+Avaliar uma forma de o operador localizar o broker, conferir a comunicação e orientar o vínculo entre conexões e identidades no computador de processamento.
 
 ## Critérios de conclusão
 
@@ -28,4 +28,12 @@ O responsável aprova a descrição de quem configura, como verifica a conexão 
 
 ## Registro de execução
 
-Pauta registrada durante TF-01. Implementação e formalização detalhada aguardam validação do grupo. [Índice de tickets](README.md)
+Em 30/11/2026, a avaliação identificou dois endereços distintos no computador de processamento. O AMQPS é usado por workers e informado aos APKs durante o ingresso. O HTTPS administrativo usa mTLS próprio e confere a identidade autorizada do processamento. A configuração atual é feita antes da inicialização pelos procedimentos dos módulos.
+
+Em 30/11/2026, o responsável aprovou a configuração guiada por terminal. O RabbitMQ continua a subir pelo terminal no computador dedicado. O guia será executado pelo operador no computador de processamento.
+
+- O guia solicita a origem AMQPS, a origem HTTPS administrativa e os caminhos dos arquivos de confiança e identidade já emitidos para cada canal. As chaves privadas permanecem nos arquivos com acesso do operador.
+- O teste confere cadeia, SAN e validade em ambos os canais. Usa um vhost de diagnóstico e uma verificação administrativa sem alterar salas. Mostra separadamente problemas de rede, confiança e credencial. A troca de rede pode exigir nova emissão de certificado quando o SAN não cobre o nome ou IP escolhido.
+- Uma configuração candidata só é aplicada após os dois testes e confirmação explícita. O guia mantém a última configuração válida e oferece a restauração pelo terminal. A aplicação da mudança precisa reiniciar os serviços afetados e verificar se novos ingressos recebem o endereço aprovado.
+
+O desenho prevê um vhost de diagnóstico e uma operação administrativa de leitura. Esses recursos e o guia de terminal ficam no escopo da implementação. O Codex registrou a decisão e verificou o acervo com Q0. Na implementação, Q3 deve cobrir candidato válido, hostname divergente, CA não confiável, credencial de papel inadequado, falha de conectividade e restauração. [Variáveis atuais do processamento](../../processamento/README.md) · [Administração do broker](../../broker/README.md) · [Índice de tickets](README.md)

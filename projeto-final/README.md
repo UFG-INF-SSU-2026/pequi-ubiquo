@@ -15,6 +15,8 @@
 
 A checagem do acervo é executável a partir da raiz do repositório com `python -B projeto-final/docs/verificar_acervo.py`.
 
+Para instalar a alpha da rede de sensores e testar com Androids, use o [guia da alpha](release/README.md). O instalador atualizado do Processamento está em `dados/releases/0.2.0-alpha.2/`. O APK compatível está em `dados/releases/0.2.0-alpha.1/`. [Arquitetura v3](docs/rede-sensores-v3.md)
+
 Agentes e integrantes usam o mesmo checklist de início, construção e encerramento. [Instruções do agente](AGENTS.md) · [Protocolo de execução](docs/protocolo-de-execucao.md)
 
 O [TF-01](docs/tickets/TF-01-fundacao.md) registrou a preparação e a verificação inicial da bancada. Consulte os estados e dependências para retomar o trabalho. [Ambiente e contratos](docs/ambiente-e-contratos.md) · [Índice de tickets](docs/tickets/README.md)
