@@ -192,18 +192,50 @@ def run(command, env):
     subprocess.run(command, cwd=ROOT, env=env, check=True)
 
 
-def prepare_database(env):
+def connect_database(env, user, password):
     import psycopg
+
+    port = env["TOWER_POSTGRES_PORT"]
+    target = {"host": "127.0.0.1", "port": port, "user": user, "password": password,
+              "dbname": "tower", "connect_timeout": 5}
+    try:
+        return psycopg.connect(**target)
+    except psycopg.OperationalError as error:
+        # libpq can omit SQLSTATE when authentication fails during connection startup.
+        if error.sqlstate != "28P01" and f'password authentication failed for user "{user}"' not in str(error):
+            raise
+        published_port = subprocess.check_output(
+            (*COMPOSE, "port", "postgres", "5432"), cwd=ROOT, env=env, text=True, timeout=10,
+        ).strip()
+        if published_port != f"127.0.0.1:{port}":
+            raise RuntimeError("A porta configurada não corresponde ao PostgreSQL local do Tower AI.") from error
+
+    result = subprocess.run(
+        (*COMPOSE, "exec", "-T", "--user", "postgres", "postgres",
+         "psql", "-X", "-q", "-w", "-U", "postgres", "-h", "/var/run/postgresql", "-d", "tower",
+         "-v", "ON_ERROR_STOP=1", "-c", "BEGIN", "-c", "SELECT pg_advisory_xact_lock(28490311)",
+         "-c", fr"\password {user}", "-c", "COMMIT"),
+        input=f"{password}\n{password}\n", cwd=ROOT, env=env, text=True, capture_output=True, timeout=20,
+    )
+    if result.returncode:
+        raise RuntimeError(f"Não foi possível sincronizar a credencial local do PostgreSQL para {user}.")
+    connection = psycopg.connect(**target)
+    print(f"Credencial local do PostgreSQL sincronizada para {user}.", flush=True)
+    return connection
+
+
+def prepare_database(env):
     from psycopg import sql
 
     password = (CONFIG / "postgres-password").read_text(encoding="ascii")
     app_password = (CONFIG / "app-password").read_text(encoding="ascii")
-    with psycopg.connect(host="127.0.0.1", port=env["TOWER_POSTGRES_PORT"], user="postgres",
-                         password=password, dbname="tower", connect_timeout=5) as connection:
+    with connect_database(env, "postgres", password) as connection:
         connection.execute("SELECT pg_advisory_xact_lock(28490311)")
         if not connection.execute("SELECT 1 FROM pg_roles WHERE rolname='tower_app'").fetchone():
             connection.execute(sql.SQL("CREATE ROLE tower_app LOGIN PASSWORD {}").format(sql.Literal(app_password)))
         connection.execute("ALTER DATABASE tower OWNER TO tower_app")
+    with connect_database(env, "tower_app", app_password):
+        pass
     run((sys.executable, "-B", "-m", "tower_persistence.migrate"), env)
 
 

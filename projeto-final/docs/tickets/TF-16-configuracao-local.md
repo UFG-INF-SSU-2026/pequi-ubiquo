@@ -30,6 +30,8 @@ Na alpha.8, o Processamento espera o registro de provisionamento antes de abrir 
 
 A Beta 1.0 prepara o runtime e as imagens dos dois componentes na primeira execução. O operador gera o ZIP no Processamento e importa-o no Broker. Os endereços HTTPS, AMQPS e administrativo ficam vinculados às identidades da mesma instalação. [Roteiro para dois computadores](../../release/README.md#configuração-manual-para-dois-computadores-ou-ubuntu) · [Evidências da Beta](../testes-e-evidencias.md#verificação-da-beta-10)
 
+A Beta 1.0.1 reconcilia as credenciais quando uma nova configuração reutiliza um volume PostgreSQL da instalação. Após uma recusa de senha, o inicializador confirma a porta publicada pelo Compose, atualiza a conta pelo socket local do contêiner e verifica novamente a autenticação antes das migrações. O teste `python -B release/test_database_startup.py -v` usa um volume descartável e verifica que os dados anteriores permanecem acessíveis. Use `processamento` no `PYTHONPATH`. [Verificação da Beta 1.0.1](../testes-e-evidencias.md#verificação-da-beta-101)
+
 - **Níveis.** Q0 na formalização e Q3 para validar as interfaces se houver implementação autorizada. [Estratégia de testes](../testes-automatizados.md)
 - **Como automatizar.** Validar a documentação da decisão. Depois de definir o desenho, exercitar configuração válida e falha de conexão em ambiente descartável e conferir o comportamento quando o certificado do serviço não é confiável.
 - **O que conferir.** O teste observa o diagnóstico apresentado ao operador e a política aprovada para manter ou trocar a configuração aplicada.

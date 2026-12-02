@@ -350,6 +350,12 @@ No Ubuntu, `dados/ensaios/beta1-ubuntu-smoke.sh` executou os dois serviços inst
 
 O runtime instalado no Ubuntu diarizou a amostra sintética em modo offline e produziu cinco intervalos. O `apksigner verify` confirmou a identidade de assinatura do APK da alpha.6 no APK beta. Os logs de preparação Linux, compilação e vínculo ficam em `dados/ensaios/beta1-*.log`. O APK e os quatro instaladores estão em `dados/releases/1.0.0-beta.1/` com os hashes SHA-256 verificados. O teste de campo com dois computadores físicos, dois celulares e a WAN desligada segue no TF-15. O Codex auxiliou no empacotamento, na documentação e na execução dos testes.
 
+### Verificação da Beta 1.0.1
+
+A Beta 1.0.1 inclui a recuperação automática de credenciais do PostgreSQL no Processamento. O caso de regressão do TA16 recria o contêiner mantendo o volume, substitui as senhas da configuração e consulta uma linha gravada antes da troca. O teste passou no Windows e com o inicializador extraído do arquivo `tower-ai-processamento-ubuntu-1.0.1.deb` no Ubuntu 26.04 em WSL. Um segundo caso confirmou que uma porta divergente impede a sincronização.
+
+Os logs ficam em `dados/ensaios/v1.0.1-windows-regressao.log` e `dados/ensaios/v1.0.1-ubuntu-regressao.log`. A distribuição inclui o APK, os quatro instaladores, o guia e o manifesto SHA-256. O APK usa o código 8 e a identidade de assinatura da Beta 1.0. A verificação Q0 foi executada sobre o acervo atualizado.
+
 ## Cenários de aceite do projeto final
 
 Esta seção mantém os cenários da versão 2.3. Para as salas atuais, use a matriz de rastreabilidade e os cenários da [rede de sensores v3](rede-sensores-v3.md).

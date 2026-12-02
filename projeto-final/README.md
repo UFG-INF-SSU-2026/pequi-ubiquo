@@ -1,6 +1,6 @@
 # Tower AI · Projeto final
 
-A Beta 1.0 (`1.0.0-beta.1`) adota como arquitetura definitiva a rede de sensores acústicos com captura simultânea e transcrição no encerramento. O [Acervo](docs/ACERVO.md) reúne a arquitetura, o histórico do DEARS v2.3 e as evidências de teste.
+A Beta 1.0.1 adota como arquitetura definitiva a rede de sensores acústicos com captura simultânea e transcrição no encerramento. O [Acervo](docs/ACERVO.md) reúne a arquitetura, o histórico do DEARS v2.3 e as evidências de teste.
 
 | Diretório | Responsabilidade |
 | --- | --- |
@@ -15,7 +15,7 @@ A Beta 1.0 (`1.0.0-beta.1`) adota como arquitetura definitiva a rede de sensores
 
 A checagem do acervo é executável a partir da raiz do repositório com `python -B projeto-final/docs/verificar_acervo.py`.
 
-Para instalar o APK e vincular o Processamento ao Broker em Windows ou Ubuntu, siga o [guia da Beta 1.0](release/README.md). A captura simultânea é habilitada na abertura comum. [Contrato e inferência multicanal](docs/transcricao-multicanal.md)
+Para instalar o APK e vincular o Processamento ao Broker em Windows ou Ubuntu, siga o [guia da Beta](release/README.md). A captura simultânea é habilitada na abertura comum. [Contrato e inferência multicanal](docs/transcricao-multicanal.md)
 
 Agentes e integrantes usam o mesmo checklist de início, construção e encerramento. [Instruções do agente](AGENTS.md) · [Protocolo de execução](docs/protocolo-de-execucao.md)
 
