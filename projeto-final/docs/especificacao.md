@@ -4,7 +4,7 @@ Referência histórica para as salas v2.3. Requisitos, decisões e propostas det
 
 Os oito pontos da auditoria e os conflitos com esta revisão estão na [proposta de rede de sensores acústicos](proposta-rede-sensores-acusticos.md).
 
-A [arquitetura da rede de sensores v3](rede-sensores-v3.md) define o fluxo vigente.
+A [arquitetura da Beta 1.0](rede-sensores-v3.md) documenta a revisão vigente. As salas usam ingresso v3, captura simultânea e processamento após o encerramento. [Contrato multicanal](transcricao-multicanal.md)
 
 ## Propósito e escopo
 

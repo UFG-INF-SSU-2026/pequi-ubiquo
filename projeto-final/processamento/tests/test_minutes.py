@@ -43,6 +43,26 @@ class MinutesEvidenceTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 artifact_path(root, value)
 
+    def test_invalid_citation_preserves_verified_items_and_summary(self):
+        transcript = "Ana revisará o manual até sexta-feira."
+        segments = [{"evidence": "E0001", "turn": 1, "start_ms": 0, "end_ms": 1200, "text": transcript}]
+        valid = {"evidence": "E0001", "quote": transcript, "owner": "Ana", "due": "sexta-feira"}
+        malformed = {"evidence": "E9999", "quote": "Comprar outro manual."}
+        document = build_document(segments, lambda _: {
+            "summary": [malformed], "topics": [], "decisions": [malformed], "action_items": [valid]})
+        self.assertEqual(document["action_items"], [valid])
+        self.assertEqual(document["decisions"], [])
+        self.assertEqual(document["summary"], [{"evidence": "E0001", "quote": transcript}])
+        self.assertEqual(document["unverified_items"], 2)
+
+    def test_invalid_model_structure_still_yields_a_literal_summary(self):
+        segments = [{"evidence": "E0001", "turn": 1, "start_ms": 0, "end_ms": 1200,
+                     "text": "A revisão do manual foi discutida."}]
+        document = build_document(segments, lambda _: {"summary": "Resumo inválido"})
+        self.assertEqual(document["summary"], [{"evidence": "E0001", "quote": segments[0]["text"]}])
+        self.assertEqual(document["unverified_items"], 1)
+        self.assertEqual(document["decisions"], [])
+
     @unittest.skipUnless(os.environ.get("TOWER_MINUTES_TEST_URL"), "TA12 facultativo com Qwen local")
     def test_qwen_locally_builds_a_grounded_minutes_pdf(self):
         from pypdf import PdfReader

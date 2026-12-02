@@ -6,7 +6,7 @@ Confirmar publicação é responsabilidade do broker. O processamento confirma a
 
 Primeiro passo [RabbitMQ, topologia e ACL](../docs/tickets/TF-03-broker.md).
 
-Para instalar em outra máquina ou trocar de rede, siga o [roteiro de configuração do IP](configurar-ip.md). O roteiro também acompanha os instaladores.
+Para instalar a Beta 1.0 em outra máquina, importe no Broker o ZIP gerado pelo Processamento. O guia acompanha os instaladores. A configuração manual do Compose abaixo também pode ser usada em desenvolvimento. [Roteiro da Beta](../release/README.md)
 
 ## Subir o broker local
 

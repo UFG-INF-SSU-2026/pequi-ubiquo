@@ -4,6 +4,8 @@ As fichas traduzem o [DEARS v2.3 local](../dears/DEARS-v2.3.md) em passos de imp
 
 Use o [protocolo de execução](../protocolo-de-execucao.md) ao iniciar, retomar ou concluir uma ficha. O [Acervo](../ACERVO.md) registra a história das decisões. As referências do catálogo são os [RF](../requisitos-funcionais.md), os [RNF](../requisitos-nao-funcionais.md), os [cenários de aceite](../testes-e-evidencias.md) e os [controles de qualidade TA](../testes-automatizados.md#catálogo-de-verificações). Cada ficha descreve como automatizar o controle correspondente e o que conferir.
 
+A evolução para captura simultânea segue a [ficha de implementação multicanal](../transcricao-multicanal.md), com execução experimental ligada ao TF-14.
+
 ## Sequência de construção
 
 1. **Fundação.** Registrar o ambiente e os contratos no TF-01. PostgreSQL, RabbitMQ e APK base podem avançar em paralelo nos TF-02, TF-03 e TF-04.
@@ -24,7 +26,7 @@ Use o [protocolo de execução](../protocolo-de-execucao.md) ao iniciar, retomar
 | [TF-06 · Implementar o ciclo da sala e o protocolo de turnos](TF-06-controle-de-turno.md) | TF-02, TF-05 | Concluído | TA06 | Uma autoridade serializada precisa proteger o turno antes de aceitar voz e áudio real. |
 | [TF-07 · Implementar controles de fala e serviço de microfone no APK](TF-07-controles-android.md) | TF-04, TF-06 | Concluído | TA07 | Os papéis de coordenação e fala precisam virar ações visíveis com prevenção de toque acidental e confirmação de prontidão real. |
 | [TF-08 · Transportar e admitir áudio ativo com recibo durável](TF-08-audio-duravel.md) | TF-06, TF-07 | Concluído | TA08 | Transcrição e dreno dependem de PCM associado a um turno e de uma regra para perda, reenvio e corte. |
-| [TF-09 · Produzir parciais e finais de transcrição ao vivo](TF-09-transcricao-incremental.md) | TF-08 | Concluído | TA09 | A reunião precisa de texto revisável em tempo de uso e de segmentos finais que possam sustentar a ata e os comandos. |
+| [TF-09 · Produzir parciais e finais de transcrição ao vivo](TF-09-transcricao-incremental.md) | TF-08 | Concluído | TA09 | O fluxo incremental e a rodada de transcrição em blocos após o encerramento têm evidências de bancada. |
 | [TF-10 · Validar comandos de voz e esclarecer nomes no celular do titular](TF-10-intencao-e-nomes.md) | TF-07, TF-09 | Concluído | TA10 | A captura local pode gerar hipóteses incompletas ou transcrever outro nome. A voz só deve operar sobre a sala após validação do trecho e da identidade. |
 | [TF-11 · Transformar RMS/VAD passivos em aviso de captação](TF-11-sensoriamento-passivo.md) | TF-07, TF-08 | Concluído | TA11 | O aviso torna visível como observações de celulares diferentes influenciam a coordenação da reunião. |
 | [TF-12 · Drenar turnos, gerar a ata e salvar o PDF no computador](TF-12-dreno-e-ata.md) | TF-06, TF-08, TF-09 | Concluído | TA12 | A qualidade da ata depende de fechar todos os turnos e congelar um conjunto de segmentos finais com completude conhecida. |

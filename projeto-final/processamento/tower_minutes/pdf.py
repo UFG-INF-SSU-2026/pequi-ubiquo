@@ -36,7 +36,9 @@ def render_pdf(path, snapshot, document):
 
     meta = snapshot["metadata"]
     before, after = (_local_date(meta[key]) for key in ("started_at", "ended_at"))
-    state = "Ata parcial autorizada · registro incompleto" if not snapshot["complete"] else "Registro completo"
+    state = "Registro completo"
+    if not snapshot["complete"]:
+        state = "Registro incompleto" if meta.get("multichannel") else "Ata parcial autorizada · registro incompleto"
     story = [
         text("Tower AI", small), text(meta["title"], title),
         text(f"Sala {snapshot['room_id']}   |   Versão {snapshot['version']}", small),
@@ -47,6 +49,9 @@ def render_pdf(path, snapshot, document):
         story.append(text(f"Coordenação · {meta['coordinator']}", small))
         story.append(text("Participantes · " + ", ".join(meta["participants"]), small))
     story.append(text(state, small if snapshot["complete"] else warning))
+    if document.get("unverified_items"):
+        story.append(text("A síntese omitiu conteúdo que não pôde ser confirmado. "
+                          "Consulte as evidências da transcrição ao final da ata.", warning))
     if meta["losses"]:
         story.append(text("Lacunas registradas", heading))
         for loss in meta["losses"]:
@@ -54,11 +59,42 @@ def render_pdf(path, snapshot, document):
                       else f"frames {loss['first_seq']} a {loss['last_seq']} ausentes")
             story.append(text(f"Turno {loss['turn']} · {detail}"))
 
-    for key, label, empty in (
+    notices = {item["code"]: item for item in meta.get("acoustic_warnings", [])}
+    if fallback := notices.get("MONO_FALLBACK"):
+        reasons = {
+            "SINGLE_MICROPHONE": "A sala recebeu áudio de um único microfone.",
+            "NO_SIMULTANEOUS_AUDIO": "Houve trechos sem dois microfones captando ao mesmo tempo.",
+            "GSS_COVERAGE": "A separação de falantes ficou incompleta em trechos com dois ou mais microfones.",
+        }
+        message = "Trechos processados em canal único."
+        for reason in fallback.get("reasons", ()):
+            if reason in reasons:
+                message += " " + reasons[reason]
+        if fallback.get("possible_overlap_loss", True):
+            message += " Falas simultâneas podem ter sido perdidas."
+        story.append(text(message, warning))
+    acoustic_labels = {
+        "MISSING_CHUNKS": "Foram detectados blocos ausentes em pelo menos um microfone.",
+        "UNKNOWN_TAIL": "Pelo menos um microfone ficou sem confirmação de fim de fluxo.",
+        "NO_CHANNEL": "Há intervalos sem áudio de nenhum microfone.",
+        "NO_AUDIO": "Nenhum microfone forneceu áudio para este registro.",
+        "CLOCK_DISCONTINUITY": "Foram detectadas descontinuidades no relógio de captura.",
+        "CHANNEL_LIMIT": "O número de microfones excedeu o limite de processamento.",
+    }
+    for code, message in acoustic_labels.items():
+        if code in notices:
+            story.append(text(message, warning))
+    sections = [
         ("summary", "Resumo executivo", "Nenhum trecho de resumo disponível."),
         ("decisions", "Decisões", "Nenhuma decisão documentada."),
         ("action_items", "Plano de ação", "Nenhuma ação documentada."),
-    ):
+    ]
+    if meta.get("multichannel"):
+        sections[1:1] = [("topics", "Assuntos discutidos", None), ("proposals", "Propostas", None)]
+        sections.extend([("pending", "Pendências", None), ("conclusions", "Conclusões", None)])
+    for key, label, empty in sections:
+        if not document.get(key) and empty is None:
+            continue
         story.append(text(label, heading))
         for item in document[key]:
             line = f"{item['quote']} [{item['evidence']}]"
@@ -71,7 +107,15 @@ def render_pdf(path, snapshot, document):
     if not snapshot["segments"]:
         story.append(text("Nenhum segmento final registrado.", small))
     for item in snapshot["segments"]:
-        story.append(text(f"{item['evidence']} · Turno {item['turn']} · {_duration(item['start_ms'])} · {item['speaker']}", small))
+        if meta.get("multichannel"):
+            details = [item["evidence"], _duration(item["start_ms"]), item["speaker"]]
+            if item["overlapping"]:
+                details.append("fala sobreposta")
+            if item["low_confidence"]:
+                details.append("baixa confiança")
+            story.append(text(" · ".join(details), small))
+        else:
+            story.append(text(f"{item['evidence']} · Turno {item['turn']} · {_duration(item['start_ms'])} · {item['speaker']}", small))
         story.append(text(item["text"]))
 
     pdf = SimpleDocTemplate(

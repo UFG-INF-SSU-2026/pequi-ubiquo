@@ -58,6 +58,10 @@ class CatalogHandler(BaseHTTPRequestHandler):
 
     def serve_page(self, *, send_content):
         path = urlsplit(self.path).path
+        if path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
         cutoff = datetime.now(timezone.utc) - self.server.retention
         try:
             if path == "/":

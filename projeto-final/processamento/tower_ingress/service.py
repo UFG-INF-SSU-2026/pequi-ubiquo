@@ -23,7 +23,7 @@ class Rejected(Exception):
 
 
 class Ingress:
-    def __init__(self, dsn, secret, authority, sync_broker, amqps_uri):
+    def __init__(self, dsn, secret, authority, sync_broker, amqps_uri, *, multichannel=False, capture_block_seconds=6):
         if len(secret) < 32:
             raise ValueError("A chave do ingresso deve ter pelo menos 32 bytes")
         self.dsn = dsn
@@ -31,6 +31,10 @@ class Ingress:
         self.authority = authority
         self.sync_broker = sync_broker
         self.amqps_uri = amqps_uri
+        self.multichannel = multichannel
+        if not 1 <= capture_block_seconds <= 6:
+            raise ValueError("TOWER_CAPTURE_BLOCK_SECONDS deve estar entre 1 e 6")
+        self.capture_block_samples = 16_000 * capture_block_seconds
 
     def _connect(self):
         return psycopg.connect(self.dsn, row_factory=dict_row)
@@ -169,14 +173,14 @@ class Ingress:
                         state=response.pop("room_state"))
         return response
 
-    @staticmethod
-    def _create_sensor_room(conn, room_id, device_id, duration):
+    def _create_sensor_room(self, conn, room_id, device_id, duration):
         for _ in range(32):
             code = f"{secrets.randbelow(1_000_000):06d}"
             inserted = conn.execute(
-                """INSERT INTO sensor_rooms (room_id, host_device_id, join_code, duration_seconds)
-                   VALUES (%s,%s,%s,%s) ON CONFLICT (join_code) DO NOTHING""",
-                (room_id, device_id, code, duration),
+                """INSERT INTO sensor_rooms (room_id, host_device_id, join_code, duration_seconds, multichannel,
+                                           capture_block_samples)
+                   VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (join_code) DO NOTHING""",
+                (room_id, device_id, code, duration, self.multichannel, self.capture_block_samples),
             )
             if inserted.rowcount:
                 return

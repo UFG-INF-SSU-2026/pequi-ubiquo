@@ -16,11 +16,19 @@ import time
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
+from docker_runtime import ensure_docker, prepare_images
 
-ROOT = Path(__file__).resolve().parent
-DATA = Path(os.environ.get("TOWER_ALPHA_DATA", ROOT / "dados")).resolve()
+
+ENTRY = Path(__file__).resolve().parent
+VERSION = (ENTRY / "versao.txt").read_text(encoding="ascii").strip()
+SOURCE = ENTRY.name == "release" and (ENTRY.parent / "processamento" / "tower_control").is_dir()
+BROKER = (ENTRY / "admin_server.py").is_file() or (SOURCE and os.environ.get("TOWER_ALPHA_SOURCE_BROKER") == "1")
+ROOT = ENTRY.parent / ("broker" if BROKER else "processamento") if SOURCE else ENTRY
+if SOURCE:
+    sys.path.insert(0, str(ROOT))
+DEFAULT_DATA = ENTRY.parent / "dados" / "alpha" / ("broker" if BROKER else "processamento") if SOURCE else ROOT / "dados"
+DATA = Path(os.environ.get("TOWER_ALPHA_DATA", DEFAULT_DATA)).resolve()
 CONFIG = DATA / "config"
-BROKER = (ROOT / "admin_server.py").is_file()
 COMPOSE = ("docker", "compose", "-p", "tower-alpha-broker" if BROKER else "tower-alpha-processamento")
 BROKER_FILES = ("ca.crt", "server.crt", "server.key", "broker.json")
 
@@ -199,24 +207,36 @@ def prepare_database(env):
     run((sys.executable, "-B", "-m", "tower_persistence.migrate"), env)
 
 
-def prepare_dependencies(with_models):
+def prepare_dependencies(with_models, asr_final=False, device=None):
+    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    requirements = ["requirements.txt", "requirements-amqp.txt"]
+    if with_models:
+        requirements.append("requirements-minutes.txt")
+        if not asr_final:
+            requirements.append("requirements-stt.txt")
+    if (ROOT / "ferramentas").is_dir():
+        from provision import default_device, install_requirements, preparation_lock, prepare_models
+
+        with preparation_lock(DATA):
+            install_requirements(ROOT, DATA, Path(sys.executable), requirements)
+            if with_models and asr_final:
+                return prepare_models(ROOT, DATA, device or default_device())
+        return None
+
     import venv
 
-    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     environment_dir = DATA / "venv"
     interpreter = environment_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not interpreter.is_file():
         venv.create(environment_dir, with_pip=True)
-    requirements = ["requirements.txt", "requirements-amqp.txt"]
-    if with_models:
-        requirements.extend(("requirements-stt.txt", "requirements-minutes.txt"))
     arguments = [argument for file in requirements for argument in ("-r", str(ROOT / file))]
     subprocess.run([str(interpreter), "-m", "pip", "install", "--disable-pip-version-check", *arguments], check=True)
+    return None
 
 
-def serve(commands, env):
+def serve(commands, env, monitor=()):
     with ExitStack() as stack:
-        processes = []
+        processes = list(monitor)
         for name, *command in commands:
             child = subprocess.Popen((sys.executable, "-B", *command), cwd=ROOT, env=env)
             stack.callback(stop_child, child)
@@ -240,7 +260,7 @@ def stop_child(child):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Tower AI 0.2.0-alpha.3")
+    parser = argparse.ArgumentParser(description=f"Tower AI {VERSION}")
     commands = parser.add_subparsers(dest="command", required=True)
     configuration = commands.add_parser("configurar")
     start = commands.add_parser("subir")
@@ -248,20 +268,30 @@ def main():
     if BROKER:
         configuration.add_argument("arquivo", type=Path)
     else:
-        if (ROOT / "sala_local.py").is_file():
+        if os.name == "nt" and (ENTRY / "sala_local.py").is_file():
             local = commands.add_parser("sala-local", help="prepara e inicia os dois serviços neste PC")
             local.add_argument("--ip", type=IPv4Address, help="IPv4 deste PC, se a detecção automática não servir")
             local.add_argument("--captura-apenas", action="store_true", help="ensaio de captura sem gerar ata")
         dependencies = commands.add_parser("preparar")
         dependencies.add_argument("--ia", action="store_true")
+        dependencies.add_argument("--asr-final", action="store_true", help="instala os modelos usados no encerramento")
+        dependencies.add_argument("--dispositivo", choices=("cpu", "cuda"))
         configuration.add_argument("--processamento", type=IPv4Address)
         configuration.add_argument("--broker", type=IPv4Address)
         configuration.add_argument("--web", metavar="URL", help="endereço do catálogo de atas")
         configuration.add_argument("--porta-postgres", type=int, default=55432)
-        start.add_argument("--whisper", type=Path)
-        start.add_argument("--dispositivo", choices=("cpu", "cuda"), default="cpu")
+        transcriber = start.add_mutually_exclusive_group()
+        transcriber.add_argument("--ia", action="store_true", help="usa os modelos gerenciados")
+        transcriber.add_argument("--whisper", type=Path)
+        transcriber.add_argument("--qwen-asr", type=Path, help="diretório local do Qwen3-ASR-1.7B")
+        start.add_argument("--asr-python", type=Path, help="interpretador do ambiente do Qwen3-ASR")
+        start.add_argument("--dispositivo", choices=("cpu", "cuda"))
         start.add_argument("--qwen", metavar="URL")
         start.add_argument("--intencoes-legadas", action="store_true", help="ativa comandos em salas anteriores à v3")
+        modes = start.add_mutually_exclusive_group()
+        modes.add_argument("--multicanal", action="store_true", help="ativa a captura simultânea (padrão)")
+        modes.add_argument("--fonte-unica", action="store_true", help="usa o fluxo anterior de captação")
+        modes.add_argument("--captura-apenas", action="store_true", help="ensaio de captura sem inferência")
         commands.add_parser("parear")
         commands.add_parser("atas")
         commands.add_parser("web", help="abre o catálogo das atas na rede local")
@@ -272,9 +302,11 @@ def main():
         start_local_room(args.ip, args.captura_apenas)
         return
     if args.command == "preparar":
-        prepare_dependencies(args.ia)
+        prepare_dependencies(args.ia or args.asr_final, args.asr_final, args.dispositivo)
         return
     if args.command == "configurar":
+        if not BROKER and (ROOT / "ferramentas").is_dir():
+            prepare_dependencies(False)
         configure(args)
         return
     env = environment()
@@ -288,24 +320,48 @@ def main():
     if args.command == "web":
         run((sys.executable, "-B", "-m", "tower_minutes.web"), env)
         return
-    if not BROKER:
-        if args.whisper:
-            env.update(TOWER_STT_MODEL_PATH=str(args.whisper.resolve(strict=True)), TOWER_STT_DEVICE=args.dispositivo)
-        if args.qwen:
-            qwen = urlsplit(args.qwen)
-            if qwen.scheme != "http" or qwen.hostname not in {"127.0.0.1", "localhost"} or qwen.username:
-                raise ValueError("Informe a origem HTTP de loopback do servidor Qwen")
-            env.update(TOWER_MINUTES_MODEL_URL=args.qwen, TOWER_INTENT_MODEL_URL=args.qwen)
-    run((*COMPOSE, "up", "-d", "--wait"), env)
+    ensure_docker()
+    env["PATH"] = os.environ["PATH"]
+    prepare_images(COMPOSE, ROOT, env)
     if BROKER:
+        run((*COMPOSE, "up", "-d", "--wait"), env)
         serve((("Administração do broker", "admin_server.py"),), env)
-    else:
+        return
+
+    with ExitStack() as cleanup:
+        monitor = []
+        args.multicanal = args.multicanal or not (
+            args.fonte_unica or args.captura_apenas or args.qwen_asr or args.intencoes_legadas
+        )
+        if args.multicanal and (args.qwen_asr or args.intencoes_legadas):
+            parser.error("Use --fonte-unica com o Qwen3-ASR ou com intenções legadas.")
+        if args.multicanal:
+            from provision import prepare_multichannel, start_model_server
+
+            args.whisper, qwen, llama = prepare_multichannel(
+                ROOT, DATA, env, Path(sys.executable), args.whisper, manage_minutes=not args.qwen,
+            )
+            if not args.qwen:
+                args.qwen, server = start_model_server(qwen, llama, cleanup, stop_child)
+                monitor.append(("Qwen2.5", server))
+        elif args.ia and not args.captura_apenas:
+            if SOURCE:
+                parser.error("Para Qwen3-ASR gerenciado de fonte única, use o pacote instalado.")
+            from provision import start_model_server
+
+            if args.asr_python or args.qwen or args.intencoes_legadas:
+                raise ValueError("Use --ia com os modelos gerenciados ou configure os modelos manualmente.")
+            args.qwen_asr, args.asr_python, gguf, llama, args.dispositivo = prepare_dependencies(True, True, args.dispositivo)
+            args.qwen, server = start_model_server(gguf, llama, cleanup, stop_child)
+            monitor.append(("Qwen2.5", server))
+        processing_model_environment(args, env)
+        run((*COMPOSE, "up", "-d", "--wait"), env)
         prepare_database(env)
         workers = [("Ingresso", "-m", "tower_ingress.httpd", "serve"), ("Controle", "-m", "tower_control.worker")]
         if args.intencoes_legadas:
             workers.append(("Intenções legadas", "-m", "tower_intent.worker"))
-        if args.whisper:
-            workers.append(("Whisper", "-m", "tower_stt.worker"))
+        if not args.multicanal and (args.whisper or args.qwen_asr):
+            workers.append(("Qwen3-ASR" if args.qwen_asr else "Whisper", "-m", "tower_stt.worker"))
         if args.qwen:
             workers.append(("Atas", "-m", "tower_minutes.worker"))
         web = urlsplit(env["TOWER_WEB_ORIGIN"])
@@ -313,7 +369,28 @@ def main():
             workers.append(("Catálogo de atas", "-m", "tower_minutes.web"))
         print(f"Catálogo de atas em {env['TOWER_WEB_ORIGIN']}/.", flush=True)
         print(f"Ingresso em https://{env['TOWER_HTTPS_BIND']}:8443.", flush=True)
-        serve(workers, env)
+        serve(workers, env, monitor)
+
+
+def processing_model_environment(args, env):
+    env["TOWER_MULTICHANNEL"] = "1" if args.multicanal else "0"
+    if args.whisper:
+        env.update(TOWER_STT_MODEL_PATH=str(args.whisper.resolve(strict=True)),
+                   TOWER_STT_DEVICE=args.dispositivo or "cpu")
+    if args.qwen_asr:
+        if args.intencoes_legadas:
+            raise ValueError("Os comandos legados dependem da transcrição incremental do Whisper.")
+        checkpoint = args.qwen_asr.resolve(strict=True)
+        interpreter = args.asr_python or DATA / ("asr/Scripts/python.exe" if os.name == "nt" else "asr/bin/python")
+        if not interpreter.is_file() or not (checkpoint / "config.json").is_file() or not any(checkpoint.glob("*.safetensors")):
+            raise ValueError("Confira o interpretador --asr-python e os pesos locais de --qwen-asr.")
+        env.update(TOWER_ASR_MODEL_PATH=str(checkpoint), TOWER_ASR_PYTHON=str(interpreter.absolute()),
+                   TOWER_STT_DEVICE=args.dispositivo or "cuda")
+    if args.qwen:
+        qwen = urlsplit(args.qwen)
+        if qwen.scheme != "http" or qwen.hostname not in {"127.0.0.1", "localhost"} or qwen.username:
+            raise ValueError("Informe a origem HTTP de loopback do servidor Qwen")
+        env.update(TOWER_MINUTES_MODEL_URL=args.qwen, TOWER_INTENT_MODEL_URL=args.qwen)
 
 
 if __name__ == "__main__":

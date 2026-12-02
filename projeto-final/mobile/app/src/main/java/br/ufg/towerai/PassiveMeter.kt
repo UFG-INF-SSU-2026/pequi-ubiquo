@@ -32,7 +32,8 @@ internal class PassiveMeter(private val onReading: (AmbientReading) -> Unit) {
             count++
             if (count % 320 == 0) {
                 val blockDbfs = dbfs(blockLevel, 320)
-                if (crossingCount in 2..84 && blockDbfs >= -42) {
+                val standsOutFromNoise = blockDbfs >= -52 && blockDbfs >= noiseDbfs + 6
+                if (crossingCount in 2..84 && (blockDbfs >= -42 || standsOutFromNoise)) {
                     voicedBlocks++
                     speechLevel += blockLevel
                 } else {

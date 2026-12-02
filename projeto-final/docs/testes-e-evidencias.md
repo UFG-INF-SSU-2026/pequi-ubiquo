@@ -301,6 +301,55 @@ No mesmo workspace, o Codex retirou **Tópicos discutidos** do modelo de impress
 
 Os artefatos e logs estão no diretório local `projeto-final/dados/ensaios/multiplataforma-v3/`, com o estado por tarefa em `retomada.md`. A bancada Ubuntu rodou no WSL2. A eleição acústica entre vários celulares físicos permanece para ensaio em sala. [Arquitetura v3](rede-sensores-v3.md) · [Guia da release](../release/README.md) · [Procedimento de retomada](protocolo-de-execucao.md)
 
+### Captação em dois cômodos e geração da ata · 01/12/2026
+
+A versão 0.2.0-alpha.4 trata as regressões de sensoriamento e finalização observadas em dois celulares. Na versão anterior, a sensibilidade do detector de fala podia excluir um sinal fraco e claro. A seleção também podia manter o titular indefinidamente com medições ausentes ou incompatíveis com o sensor passivo, mesmo havendo fala nesse segundo aparelho.
+
+- **TA06, TA07 e TA11 · AC05, AC06 e AC10.** A regressão JVM reproduz um sinal de baixo nível acima do piso de ruído. Com o corpus pt-BR atenuado para RMS máximo de −45 dBFS por bloco, o detector marcou fala em 13 de 16 janelas completas. A suíte do seletor cobre silêncio, ausência de leitura, alternância dos papéis e rejeição de janelas fracas, antigas ou repetidas. A integração com RabbitMQ e PostgreSQL confirma a concessão ao membro e a admissão de PCM depois da troca.
+- **TA12 · AC07.** A regressão integrada refaz a geração a partir do mesmo conjunto congelado de segmentos. Com uma citação sem apoio, o PDF preserva os itens verificáveis, avisa sobre a omissão e fica disponível para visualização e download. As rotas retornaram HTTP 200 e o hash correspondeu ao arquivo persistido.
+
+Em Windows, a suíte do processamento registrou 59 casos aprovados e cinco opcionais pulados. O Gradle executou nove testes JVM e a instrumentação reportou 12 casos no Android 15. Um reprocessamento em bancada da transcrição da reunião real, que tinha quatro rejeições anteriores, produziu um PDF separado com os sete segmentos preservados e avisou sobre um item omitido. O ensaio com a versão corrigida em dois celulares físicos permanece pendente. Scripts e logs estão em `projeto-final/dados/ensaios/correcao-alpha4/`. [Arquitetura v3](rede-sensores-v3.md)
+
+### Primeira rodada da transcrição no encerramento · 01/12/2026
+
+- **TA09 e TA12.** Os testes de integração com RabbitMQ e PostgreSQL confirmaram que o modo Qwen3-ASR espera o fim da sala e o corte da captura. A pausa e o fechamento de um turno anterior mantêm o PCM persistido. A finalização processa blocos de 6 s e caudas, aguarda frames pendentes, respeita lacunas e publica apenas segmentos finais. Um PDF ficou disponível no catálogo do ensaio.
+- **Modelo.** O Qwen3-ASR-1.7B executou em Python 3.12, com `qwen-asr 0.0.6`, PyTorch 2.11/CUDA 12.8 e RTX 5060 Ti. O áudio sintético pt-BR de 16,226 s foi dividido em 6 s, 6 s e 4,226 s. A inferência somou cerca de 2 s após o carregamento. A taxa de erro de palavras foi 7,14% nessa amostra. Houve repetição de “feira” e “Bruno vai” saiu como “não vai”. A segunda rodada vai medir o efeito das bordas e a ocorrência de inversões de sentido.
+- **Ponta a ponta com modelos reais.** Uma sala v3 descartável recebeu o corpus como PCM via RabbitMQ e admitiu o último fragmento após a revogação. O contador registrou zero inferências antes do encerramento. Qwen3-ASR e Qwen2.5-7B produziram o PDF em 40,12 s após encerrar. O tempo inclui a geração da ata em CPU e vale para esta amostra e estação.
+- **Regressão.** A suíte geral de processamento passou em 60 casos, com cinco opcionais pulados. A rodada focada posterior passou nos dois casos do ASR final, incluindo o teste acrescentado de lacuna. Os pacotes da 0.2.0-alpha.5 foram gerados e conferidos por SHA-256. O ASR real desta rodada foi executado em Windows.
+
+Logs, script de retomada e resultado do corpus em `projeto-final/dados/ensaios/qwen3-rodada1/`. [Plano das rodadas](plano-transcricao-encerramento.md)
+
+### Distribuição do Processamento 0.2.0-alpha.5 · 01/12/2026
+
+- **Windows x64.** O lançador empacotado baixou os ambientes, o Qwen3-ASR-1.7B, as duas partes do Qwen2.5-7B-Instruct e o llama.cpp em uma pasta nova de bancada. A preparação foi repetida sem Python no PATH, com acesso à internet bloqueado e um perfil antigo com caminhos inválidos. Os componentes já instalados foram reaproveitados.
+- **Fluxo integrado.** Com os modelos baixados nessa instalação, uma sala v3 descartável recebeu o áudio sintético pelo RabbitMQ e gerou o PDF em 49,99 s após o encerramento. Antes do fechamento houve zero inferências de ASR. Os três blocos finais duraram 6 s, 6 s e 4,226 s.
+- **Ubuntu 26.04 x64 em WSL.** A simulação do apt resolveu as dependências do pacote. O .deb extraído preparou o Python, a variante CPU do PyTorch e os modelos na conta da bancada. Com a internet bloqueada no ensaio, o Qwen3-ASR transcreveu os três blocos em CPU em 30,58 s, incluindo o carregamento. O Qwen2.5-7B consumiu a transcrição e gerou a ata em PDF pela mesma rotina do aplicativo.
+- **Regressão.** Q0 passou. O Processamento aprovou 61 casos e pulou cinco opcionais. A regressão do Broker aprovou o caso de reentrega AMQPS após reinício quando executada com `TOWER_OPENSSL` apontando para o OpenSSL do Git.
+
+O teste Windows usou Docker Desktop e o Visual C++ Redistributable já presentes. A instalação interativa dessas dependências em um Windows limpo fica pendente. Logs, PDFs da bancada e roteiro de retomada ficam em `projeto-final/dados/ensaios/distribuicao-alpha5/`. [Instalação da alpha.5](../release/README.md)
+
+### Verificação da transcrição multicanal · 01/12/2026
+
+A [ficha multicanal](transcricao-multicanal.md) registra o contrato, a regressão com serviços reais e o procedimento para comparar fidelidade com o canal único. O ensaio alpha.6 exercitou os modelos reais com cinco canais sintéticos e serviços locais. A validação física permanece ligada ao TF-14 e ao TF-15.
+
+### Verificação do Processamento alpha.8
+
+No teste de campo, a consulta aos metadados confirmou um aparelho cadastrado com 56,013 s de áudio, dois falantes identificados, nenhuma sobreposição detectada e quatro marcadores de trechos inaudíveis. O GSS ficou sem entrada simultânea. O teste de regressão de ingresso detectou que a consulta anterior apresentava a sala ao controle durante a importação. Com a correção, a sala apareceu após a confirmação no banco. O RabbitMQ e o PostgreSQL eram reais. As verificações do catálogo confirmaram HTTP 200 para o PDF e 204 para o favicon.
+
+Execute `python -B -m unittest -v test_multichannel test_minutes test_minutes_web` com `processamento/` e `processamento/tests/` no `PYTHONPATH`. Passaram 17 testes e um caso opcional de Qwen foi omitido. Passaram quatro testes integrados de ingresso, captura e ata em `test_ingress_transport.IngressTransportTests` e três casos de `python -B release/test_alpha_multichannel.py`. O log da reprodução com a consulta anterior está em `dados/ensaios/alpha8-provisionamento-red.log`. O instalador Windows foi gerado com `python -B release/empacotar.py --componente processamento --sem-apk`.
+
+O teste `test_multichannel_real_models_publish_the_minutes_pdf` passou com cinco canais sintéticos e Pyannote, GPU-GSS, Whisper e Qwen reais. O PDF registrou dois falantes e a transcrição contou quatro segmentos sobrepostos, sem fallback. O log está em `dados/ensaios/alpha8-multicanal-real/teste.log`. A diarização usou áudio em memória e já não exibiu o aviso de TorchCodec. O rastreio em `dados/ensaios/alpha8-diarizacao-aviso.log` localizou o aviso de desvio padrão na sondagem interna do limite de amostras do modelo, que usa tensores aleatórios. Nenhum aparelho Android estava conectado ao ADB para o ensaio físico.
+
+### Verificação da Beta 1.0
+
+Em 02/12/2026, a distribuição `1.0.0-beta.1` foi preparada a partir do APK alpha.6, do Processamento alpha.8 e do Broker alpha.6. A Beta mantém a captura simultânea e o processamento no encerramento como arquitetura definitiva. A entrega cobre TF-16 e TA16, com vínculos a TF-03, TF-05, RNF01, RNF03, RNF06, RNF09, AC01 e AC11. [Arquitetura](rede-sensores-v3.md) · [Guia de operação](../release/README.md)
+
+Os dois lançadores Windows foram executados em pastas vazias e com o Python retirado do PATH de teste. Baixaram Python 3.14.10 e criaram a configuração e o vínculo pelo ZIP. Os .deb instalaram Docker Engine, Compose v2 e bibliotecas declaradas em Ubuntu 26.04 no WSL. A compilação Gradle produziu o APK e o APK de teste. O `aapt` confirmou a versão `1.0.0-beta.1` e o código 7. Os cinco testes de `python -B release/test_alpha_multichannel.py` passaram, incluindo o download de imagem ausente e o pedido de token seguido de reutilização do checkpoint. A consulta anônima real ao Community-1 retornou HTTP 401 com `GatedRepoError`.
+
+No Ubuntu, `dados/ensaios/beta1-ubuntu-smoke.sh` executou os dois serviços instalados em endereços distintos no WSL e em diretórios de dados inicialmente vazios. A preparação baixou as dependências, instalou e fez uma alocação CUDA com CuPy no ambiente do GSS, baixou o Whisper e o Qwen públicos e usou uma cópia do checkpoint Community-1 já autorizado. O Qwen abriu em loopback, o PostgreSQL aplicou as 13 migrações e o catálogo respondeu HTTP 200. O Processamento emitiu um código de pareamento. A administração do Broker aceitou o certificado do Processamento e respondeu HTTP 204 ao provisionar uma sala fictícia. A fila `q.minutes.generate` foi criada no RabbitMQ real.
+
+O runtime instalado no Ubuntu diarizou a amostra sintética em modo offline e produziu cinco intervalos. O `apksigner verify` confirmou a identidade de assinatura do APK da alpha.6 no APK beta. Os logs de preparação Linux, compilação e vínculo ficam em `dados/ensaios/beta1-*.log`. O APK e os quatro instaladores estão em `dados/releases/1.0.0-beta.1/` com os hashes SHA-256 verificados. O teste de campo com dois computadores físicos, dois celulares e a WAN desligada segue no TF-15. O Codex auxiliou no empacotamento, na documentação e na execução dos testes.
+
 ## Cenários de aceite do projeto final
 
 Esta seção mantém os cenários da versão 2.3. Para as salas atuais, use a matriz de rastreabilidade e os cenários da [rede de sensores v3](rede-sensores-v3.md).

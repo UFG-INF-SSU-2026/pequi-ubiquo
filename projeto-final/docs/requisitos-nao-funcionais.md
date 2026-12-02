@@ -2,7 +2,7 @@
 
 RNF01–RNF16 do [DEARS v2.3 local, § 3.2](dears/DEARS-v2.3.md). Metas de desempenho serão medidas no [aceite](testes-e-evidencias.md) depois da implementação.
 
-A [arquitetura da rede de sensores v3](rede-sensores-v3.md) vincula a seleção automática e a consulta web aos requisitos de capacidade, privacidade e operação local.
+A [arquitetura da Beta 1.0](rede-sensores-v3.md) vincula a captura simultânea e a consulta web aos requisitos de capacidade, privacidade e operação local. Os critérios de pós-processamento local e medição de fidelidade constam na [transcrição multicanal](transcricao-multicanal.md#requisitos-do-modo-multicanal).
 
 | ID | Categoria | Especificação e forma de verificar |
 | --- | --- | --- |

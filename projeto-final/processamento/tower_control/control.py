@@ -7,7 +7,7 @@ from tower_stt.storage import final_page
 from tower_intent import commands as voice
 from tower_minutes import finalize
 
-from . import audio, sensing
+from . import audio, multichannel, sensing
 from .selection import Reading, SelectionPolicy, SourceSelection
 
 
@@ -90,6 +90,8 @@ class RoomControl:
         return result if accepted else "DUPLICATE"
 
     def receive_audio(self, room_id, device, headers, pcm):
+        if headers.get("schema_version") == 4:
+            return multichannel.receive(self, room_id, device, headers, pcm)
         parsed = audio.parse_headers(room_id, device, headers, pcm)
         if parsed is None:
             return "INVALID"
@@ -174,9 +176,9 @@ class RoomControl:
                     and state.turn["lease_deadline"] <= state.now):
                 state.begin_revoke(None)
                 state.broadcast()
-            if state.sensor:
+            if state.sensor and not state.multichannel:
                 self._select_source(state)
-            else:
+            elif not state.sensor:
                 voice.collect(state)
             finalize.advance(state)
             monitors = {key: member["session_id"] for key, member in state.members.items()
@@ -251,6 +253,7 @@ class RoomState:
                    ORDER BY p.full_name, d.device_id""", (room_id, now),
             ).fetchall()
         self.members = {person["device_id"]: person for person in people}
+        self.multichannel = bool(self.sensor and self.sensor["multichannel"])
 
     def is_coordinator(self, device):
         if self.sensor:
@@ -269,6 +272,8 @@ class RoomState:
         names = ("device_id", "turn_id", "phase", "token_version", "grant_message_id", "revoke_message_id")
         return {
             "room_version": self.room["room_version"], "state": self.room["state"],
+            **({"multichannel": True, "capture_block_samples": self.sensor["capture_block_samples"]}
+               if self.multichannel else {}),
             "turn": {name: self.turn[name] for name in names} if self.turn else None,
             "members": [{"device_id": key, "name": member["full_name"] or "Aparelho", "available": self.eligible(key),
                          "role": "COORDINATOR" if self.is_coordinator(key) else "PARTICIPANT"}
@@ -287,6 +292,17 @@ class RoomState:
             )
             self.sensor.update(active_elapsed_ms=elapsed, active_since=started, join_code=code)
         version = self.tx.transition(self.room["room_version"], state, turn_id)
+        if self.multichannel and state != self.room["state"]:
+            if self.room["state"] == "ACTIVE":
+                self.conn.execute(
+                    "UPDATE capture_periods SET ended_at=%s WHERE room_id=%s AND ended_at IS NULL",
+                    (self.now, self.room_id),
+                )
+            if state == "ACTIVE":
+                self.conn.execute(
+                    "INSERT INTO capture_periods (room_id,version,started_at) VALUES (%s,%s,%s)",
+                    (self.room_id, version, self.now),
+                )
         pending_session = self.members[pending]["session_id"] if pending else None
         self.conn.execute("UPDATE rooms SET pending_device_id=%s, pending_session_id=%s WHERE room_id=%s",
                           (pending, pending_session, self.room_id))
@@ -388,7 +404,10 @@ class RoomState:
                      )) LIMIT 1""", (self.room_id,),
             ).fetchone():
                 return "REJECTED"
-            self.grant(device, "ACTIVE")
+            if self.multichannel:
+                self.transition("ACTIVE")
+            else:
+                self.grant(device, "ACTIVE")
         elif action == "PAUSE" and state == "ACTIVE":
             self.begin_revoke(None, "PAUSED")
         elif action == "END" and state in {"WAITING", "ACTIVE", "PAUSED", "RECOVERING"}:
@@ -520,7 +539,9 @@ class RoomState:
                             lease_duration_ms=LEASE_MS, correlation_id=nonce, session_id=session)
         if changed or availability_changed:
             self.broadcast()
-        if self.passive_allowed(device) and message.get("passive_capable") is True:
+        if self.multichannel and self.room["state"] in {"WAITING", "ACTIVE", "PAUSED"} and available:
+            self.notify(device, "CAPTURE_CLOCK", correlation_id=nonce, session_id=session)
+        elif not self.multichannel and self.passive_allowed(device) and message.get("passive_capable") is True:
             self.notify(device, "MODE_PASSIVE_SENSING", correlation_id=nonce, session_id=session,
                         lease_duration_ms=PASSIVE_LEASE_MS)
         return "ACCEPTED"

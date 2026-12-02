@@ -43,3 +43,32 @@ class SourceSelectionTests(unittest.TestCase):
         self.assertIsNone(self.choice(self.readings(8, 10, 25)))
         self.assertIsNone(self.choice(self.start + timedelta(seconds=13)))
         self.assertIsNone(self.choice(self.readings(14, 10, 25)))
+
+    def test_passive_speech_can_take_over_when_holder_is_silent_or_missing(self):
+        for holder in self.devices:
+            for offset in (None, timedelta(seconds=1)):
+                with self.subTest(holder=holder, offset=offset):
+                    self.selector = SourceSelection(SelectionPolicy())
+                    challenger = next(device for device in self.devices if device != holder)
+                    for sequence in (3, 4, 5):
+                        now = self.start + timedelta(seconds=sequence)
+                        if offset is not None:
+                            self.selector.record(holder, Reading(self.devices[holder], 2, sequence, now - offset,
+                                                                 False, 0, 0))
+                        self.selector.record(challenger, Reading(self.devices[challenger], 2, sequence, now,
+                                                                  True, 19, 0))
+                        expected = challenger if sequence == 5 else None
+                        self.assertEqual(self.choice(now, current=holder), expected)
+                        if expected is None:
+                            self.assertIsNone(self.choice(now, current=holder))
+
+    def test_fallback_rejects_stale_sessions_gaps_and_weak_readings(self):
+        for sequence, session, quality in ((3, "second", 19), (4, "second", 1), (5, "second", 19),
+                                            (6, "retired", 19), (7, "second", 19), (9, "second", 19),
+                                            (10, "second", 19)):
+            now = self.start + timedelta(seconds=sequence)
+            self.selector.record("b", Reading(session, 2, sequence, now, True, quality, 0))
+            self.assertIsNone(self.choice(now))
+        now += timedelta(seconds=1)
+        self.selector.record("b", Reading("second", 2, 11, now, True, 19, 0))
+        self.assertEqual(self.choice(now), "b")

@@ -169,6 +169,7 @@ internal fun IngressScreen(creating: Boolean?, selectMode: (Boolean?) -> Unit) {
     val room = joined
     if (room != null) {
         val audio = remember(room) { AudioSpool() }
+        val multichannel = remember(room) { MultichannelCapture() }
         room.joinKey?.let { key ->
             Text("Código da sala")
             SelectionContainer { Text(key, style = MaterialTheme.typography.headlineSmall) }
@@ -176,7 +177,7 @@ internal fun IngressScreen(creating: Boolean?, selectMode: (Boolean?) -> Unit) {
         val current = connection
         if (current?.isOpen == true) {
             Text("Conectado à reunião")
-            MeetingPanel(room, current, audio)
+            MeetingPanel(room, current, audio, multichannel)
         } else if (!pending) {
             Button(onClick = { perform {
                 val client = IngressClient(origin, checkNotNull(root))

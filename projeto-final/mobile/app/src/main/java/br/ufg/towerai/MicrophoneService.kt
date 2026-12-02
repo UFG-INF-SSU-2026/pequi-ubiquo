@@ -15,6 +15,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.MediaRecorder
 import android.os.IBinder
 import android.os.SystemClock
@@ -70,7 +71,10 @@ class MicrophoneService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     internal suspend fun capture(deadline: Long, onSamples: (ShortArray, Int) -> Unit = { _, _ -> }): Boolean =
-        record(deadline, false, onSamples)
+        record(deadline, false, onSamples = onSamples)
+
+    internal suspend fun captureChannel(deadline: Long, onTimedSamples: (ShortArray, Int, Long) -> Unit): Boolean =
+        record(deadline, false, onTimedSamples = onTimedSamples) { _, _ -> }
 
     internal suspend fun sense(deadline: Long, onSamples: (ShortArray, Int) -> Unit): Boolean {
         synchronized(lock) {
@@ -80,11 +84,15 @@ class MicrophoneService : Service() {
             }
             if (capturing.value) return false
         }
-        return record(deadline, true, onSamples)
+        return record(deadline, true, onSamples = onSamples)
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun record(deadline: Long, passive: Boolean, onSamples: (ShortArray, Int) -> Unit): Boolean {
+    private suspend fun record(
+        deadline: Long, passive: Boolean,
+        onTimedSamples: ((ShortArray, Int, Long) -> Unit)? = null,
+        onSamples: (ShortArray, Int) -> Unit,
+    ): Boolean {
         val ready = CompletableDeferred<Boolean>()
         val audio = synchronized(lock) {
             if (!available.value || deadline <= SystemClock.elapsedRealtime() || !permission()) return false
@@ -92,7 +100,12 @@ class MicrophoneService : Service() {
             val minimum = AudioRecord.getMinBufferSize(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             if (minimum <= 0) return false
             val source = runCatching {
-                AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16_000, AudioFormat.CHANNEL_IN_MONO,
+                val manager = getSystemService(AudioManager::class.java)
+                val raw = onTimedSamples != null && manager.getProperty(
+                    AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED,
+                ) == "true"
+                val input = if (raw) MediaRecorder.AudioSource.UNPROCESSED else MediaRecorder.AudioSource.VOICE_RECOGNITION
+                AudioRecord(input, 16_000, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 3_200))
             }.getOrNull() ?: return false
             recorder = source
@@ -107,6 +120,9 @@ class MicrophoneService : Service() {
                     audio.startRecording()
                 }
                 val samples = ShortArray(640)
+                val hardwareTimestamp = AudioTimestamp()
+                var samplesRead = 0L
+                var estimatedOrigin: Long? = null
                 val manager = getSystemService(AudioManager::class.java)
                 while (true) {
                     if (!permission() || manager.mode == AudioManager.MODE_IN_CALL ||
@@ -124,6 +140,17 @@ class MicrophoneService : Service() {
                             if (size > 0) {
                                 updateSignalLevel(samples, size)
                                 onSamples(samples, size)
+                                if (onTimedSamples != null) {
+                                    if (audio.getTimestamp(hardwareTimestamp, AudioTimestamp.TIMEBASE_MONOTONIC) ==
+                                        AudioRecord.SUCCESS) {
+                                        estimatedOrigin = hardwareTimestamp.nanoTime -
+                                            hardwareTimestamp.framePosition * 62_500L
+                                    }
+                                    val origin = estimatedOrigin ?: (System.nanoTime() -
+                                        (samplesRead + size) * 62_500L).also { estimatedOrigin = it }
+                                    onTimedSamples(samples, size, origin + samplesRead * 62_500L)
+                                    samplesRead += size
+                                }
                                 if (!ready.isCompleted) {
                                     if (passive) sensing.value = true else capturing.value = true
                                     ready.complete(true)

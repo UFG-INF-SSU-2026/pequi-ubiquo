@@ -4,6 +4,8 @@ from uuid import uuid4
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from tower_control.multichannel import DRAIN
+
 
 BUILD_EXCHANGE = "tower.minutes.ex"
 BUILD_ROUTE = "minutes.build"
@@ -77,6 +79,10 @@ def advance(state):
     current = job(state.conn, state.room_id)
     if not current or current["stage"] != "DRAINING":
         return
+    if state.multichannel:
+        if state.now >= current["requested_at"] + DRAIN:
+            _freeze(state, current, [], [])
+        return
     barrier = _barrier(state)
     if barrier is None:
         if current["error_code"] is None and state.now - current["requested_at"] >= WAIT_ALERT:
@@ -136,6 +142,8 @@ def _freeze(state, current, turns, losses, *, authorized_by=None):
            WHERE t.room_id=%s""", (room,),
     ).fetchone()[0]
     started = turns[0]["created_at"] if turns else state.room["created_at"]
+    if state.multichannel:
+        started = conn.execute("SELECT min(started_at) FROM capture_periods WHERE room_id=%s", (room,)).fetchone()[0] or started
     metadata = {
         "room_id": room, "title": label[0] if label and label[0] else "Ata da reunião",
         "started_at": min(started, current["requested_at"]).isoformat(),
@@ -144,6 +152,8 @@ def _freeze(state, current, turns, losses, *, authorized_by=None):
         "participants": [name for _, name in names if name], "net_audio_ms": size // 32, "losses": losses,
         "turns": [{"turn_id": turn["turn_id"], "last_chunk_seq": turn["cut_seq"]} for turn in turns],
     }
+    if state.multichannel:
+        metadata.update(multichannel=True, coordinator="Aparelho responsável", participants=[])
     if authorized_by:
         metadata["partial_authorization"] = {"device_id": authorized_by, "timestamp_utc": state.now.isoformat()}
     conn.execute("INSERT INTO transcript_snapshots (snapshot_id,room_id,complete,metadata) VALUES (%s,%s,%s,%s)",

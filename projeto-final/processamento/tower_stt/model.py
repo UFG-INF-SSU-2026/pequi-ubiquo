@@ -31,12 +31,16 @@ class LocalWhisper:
         self._decode(bytes(4 * RATE), vad=False)
 
     def _decode(self, pcm, *, vad):
+        return tuple(Word(start, end, text) for start, end, text, _ in self.timed_words(pcm, vad=vad))
+
+    def timed_words(self, pcm, *, prompt=None, language="pt", vad=True):
         import numpy as np
 
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
         segments, _ = self.model.transcribe(
-            samples, language="pt", task="transcribe", beam_size=3, vad_filter=vad,
+            samples, language=language, task="transcribe", beam_size=3, vad_filter=vad,
+            initial_prompt=prompt or None,
             word_timestamps=True, condition_on_previous_text=False, temperature=0.0,
         )
-        return tuple(Word(round(word.start * RATE), round(word.end * RATE), word.word)
+        return tuple((round(word.start * RATE), round(word.end * RATE), word.word, word.probability)
                      for segment in segments for word in (segment.words or ()) if word.word.strip())

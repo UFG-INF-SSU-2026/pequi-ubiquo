@@ -173,7 +173,8 @@ def load_service():
         Authority.from_pem(Path(os.environ["TOWER_ISSUER_CHAIN"]), Path(os.environ["TOWER_ISSUER_KEY"])),
         BrokerControl(os.environ["TOWER_BROKER_ADMIN_URL"], os.environ["TOWER_BROKER_ADMIN_CA"],
                       os.environ["TOWER_PROCESSING_ADMIN_CERT"], os.environ["TOWER_PROCESSING_ADMIN_KEY"]),
-        amqps.geturl(),
+        amqps.geturl(), multichannel=os.environ.get("TOWER_MULTICHANNEL") == "1",
+        capture_block_seconds=int(os.environ.get("TOWER_CAPTURE_BLOCK_SECONDS", "6")),
     )
 
 

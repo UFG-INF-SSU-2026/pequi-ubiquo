@@ -54,28 +54,29 @@ class Transcripts:
     def __init__(self, store):
         self.store = store
 
-    def turns(self, room):
+    def turns(self, room, *, final_only=False):
         with self.store.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
             return cursor.execute(
                 """SELECT t.*, COALESCE(st.cursor_sample, finals.offset, 0) AS cursor,
                           COALESCE(st.revision, finals.revision, 0) AS revision
-                   FROM speaking_turns t
+                   FROM speaking_turns t JOIN rooms r ON r.room_id=t.room_id
                    LEFT JOIN stt_progress st USING (turn_id)
                    LEFT JOIN LATERAL (
                      SELECT max(end_offset) AS offset, max(revision) AS revision
                      FROM transcript_segments f WHERE f.turn_id=t.turn_id
                    ) finals ON st.turn_id IS NULL
                    WHERE t.room_id=%s AND t.phase IN ('CURRENT','REVOKING','DRAINING')
+                     AND (NOT %s OR (r.state='FINALIZING' AND r.current_turn_id IS NULL AND t.phase='DRAINING'))
                      AND st.drained_at IS NULL ORDER BY t.token_version""",
-                (room,),
+                (room, final_only),
             ).fetchall()
 
-    def window(self, turn):
+    def window(self, turn, *, block_samples=None):
         cursor = turn["cursor"]
         first = cursor // SAMPLES_PER_FRAME
-        context = max(0, cursor - OVERLAP)
+        context = cursor if block_samples is not None else max(0, cursor - OVERLAP)
         context_seq = context // SAMPLES_PER_FRAME
-        limit = (cursor + MAX_WINDOW - 1) // SAMPLES_PER_FRAME
+        limit = (cursor + (block_samples or MAX_WINDOW) - 1) // SAMPLES_PER_FRAME
         closed = turn["phase"] == "DRAINING"
         with self.store.connection() as conn:
             frames = conn.execute(
@@ -109,7 +110,12 @@ class Transcripts:
             next_seq += 1
         start = available[start_seq][0]
         sealed = closed and (next_seq > turn["cut_seq"] or (gap and next_seq == gap[0]))
-        return Window(start, b"".join(pcm), max(arrivals), bool(sealed), None, False)
+        joined = b"".join(pcm)
+        if block_samples is not None:
+            offset = (cursor - start) * 2
+            joined = joined[offset:offset + block_samples * 2]
+            start = cursor
+        return Window(start, joined, max(arrivals), bool(sealed), None, False)
 
     def commit(self, turn, next_cursor, stable, remaining, window, *, clear=False, voice_boundary=False):
         """Persist the cursor, revisions, final text and its outbox under the same room lock."""

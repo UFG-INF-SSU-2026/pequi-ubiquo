@@ -2,6 +2,7 @@ import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -12,6 +13,7 @@ import psycopg
 
 from broker_client import open_connection, publisher
 from tower_persistence.store import Store
+from tower_multichannel.storage import apply_transcript, load_or_process
 
 from .finalize import BUILD_ROUTE, RESULT_EXCHANGE
 from .model import EvidenceError, LocalMinutes, ModelError, build_document
@@ -28,6 +30,7 @@ class RoomMinutes:
         self.renderer = renderer
         self.executor = executor
         self.task = None
+        self.retry_at = 0.
         self.reader = connection.channel()
         self.send = publisher(connection.channel())
 
@@ -43,10 +46,14 @@ class RoomMinutes:
         if self.task is not None:
             tag, future = self.task
             if future.done():
-                self._ack(tag, future.result())
+                try:
+                    self._ack(tag, future.result())
+                except (psycopg.OperationalError, psycopg.InterfaceError):
+                    self.reader.basic_nack(tag, requeue=True)
+                    self.retry_at = time.monotonic() + 1
                 self.task = None
                 changed = True
-        else:
+        elif time.monotonic() >= self.retry_at:
             delivery, props, body = self.reader.basic_get("q.minutes.generate", auto_ack=False)
             if delivery is not None:
                 data = None
@@ -75,8 +82,21 @@ class RoomMinutes:
         outcome, snapshot = self.repository.load(self.room, data)
         if outcome != "PENDING":
             return outcome
+        references = snapshot["segments"]
+        multichannel = snapshot["metadata"].get("multichannel", False)
+        if multichannel:
+            try:
+                apply_transcript(snapshot, load_or_process(self.repository, snapshot))
+            except (psycopg.OperationalError, psycopg.InterfaceError):
+                raise
+            except Exception as exc:
+                logging.warning("Falha no processamento acústico da ata (%s)", type(exc).__name__)
+                self.repository.finish(data, code="ACOUSTIC_ERROR")
+                return "FAILED"
+            references = [item for item in snapshot["segments"] if not item["low_confidence"]]
         try:
-            document = build_document(snapshot["segments"], self.model, snapshot["metadata"]["losses"])
+            model = partial(self.model, multichannel=True) if multichannel and isinstance(self.model, LocalMinutes) else self.model
+            document = build_document(references, model, snapshot["metadata"]["losses"], multichannel=multichannel)
         except EvidenceError:
             self.repository.finish(data, code="EVIDENCE_REJECTED")
             return "FAILED"

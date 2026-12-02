@@ -10,6 +10,10 @@
 
 ## Motivação
 
+O fluxo de captura simultânea e a evidência desta evolução estão na [implementação multicanal](../transcricao-multicanal.md).
+
+A primeira rodada acrescentou e validou em bancada a transcrição somente após o encerramento. O texto abaixo registra o fluxo incremental anterior e seus critérios originais. [Plano das rodadas](../plano-transcricao-encerramento.md)
+
 A reunião precisa de texto revisável em tempo de uso e de segmentos finais que possam sustentar a ata e os comandos.
 
 ## Entrega

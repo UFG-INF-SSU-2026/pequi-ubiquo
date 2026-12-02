@@ -2,7 +2,7 @@
 
 Este acervo registra a passagem da engenharia de produto para a engenharia de software do Tower AI. A primeira etapa reuniu necessidades, comparou a trajetória dos marcos com o feedback da disciplina, definiu o novo funcionamento e rastreou requisitos e critérios de aceite no DEARS v2.3. A etapa atual organiza a execução em tickets locais, com dependências, critérios de conclusão e espaço para registrar alterações e evidências. A implementação começa pela execução desses tickets.
 
-A [arquitetura da rede de sensores v3](rede-sensores-v3.md) orienta as salas novas. As seções abaixo registram a elaboração do DEARS v2.3, consolidado em 29 de novembro de 2026 e mantido integralmente no repositório. A avaliação documental de 9,30/10 corresponde a 83,7 pontos em nove critérios de peso igual. A rubrica oficial avalia apresentação e artefatos. [DEARS completo](dears/DEARS-v2.3.md) · [Histórico de decisões](dears/historico-de-decisoes.md)
+A [rede de sensores v3](rede-sensores-v3.md) e o [contrato multicanal](transcricao-multicanal.md) descrevem a arquitetura definitiva adotada na Beta 1.0. A [instalação da Beta](../release/README.md) vincula os aparelhos Android, o Processamento e o Broker por meio do ingresso da sala e dos certificados. As seções abaixo registram a elaboração do DEARS v2.3, consolidado em 29 de novembro de 2026 e mantido integralmente no repositório. A avaliação documental de 9,30/10 corresponde a 83,7 pontos em nove critérios de peso igual. A rubrica oficial avalia apresentação e artefatos. [DEARS completo](dears/DEARS-v2.3.md) · [Histórico de decisões](dears/historico-de-decisoes.md)
 
 ## Por que chegou a este desenho
 
@@ -71,7 +71,7 @@ O DEARS completo foi incorporado em Markdown, com seu histórico, tabelas e exem
 
 A separação entre decisão, proposta e resultado está preservada. O DEARS e a matriz orientam o desenvolvimento. Os testes e as evidências registram o que funciona quando os tickets forem executados.
 
-## Decisões que orientam a implementação
+## Decisões de referência das salas v2.3
 
 - Dois computadores e os Androids na mesma LAN. O RabbitMQ roda em um computador dedicado. O computador de processamento hospeda ingresso, PostgreSQL, orquestrador, IA e exportação do PDF. O fluxo deve funcionar com a saída para a internet desligada.
 - Na primeira abertura, Nome e Sobrenome ficam em campos obrigatórios distintos. O comando automático exige o Nome inteiro e ao menos um sobrenome cadastrado. Só o celular do titular que originou a ambiguidade recebe candidatos para seleção.

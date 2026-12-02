@@ -18,7 +18,10 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal data class RoomMember(val device: String, val name: String, val available: Boolean)
 internal data class RoomTurn(val token: TurnToken, val device: String, val phase: String)
-internal data class RoomSnapshot(val version: Long, val state: String, val members: List<RoomMember>, val turn: RoomTurn?)
+internal data class RoomSnapshot(
+    val version: Long, val state: String, val members: List<RoomMember>, val turn: RoomTurn?,
+    val multichannel: Boolean = false, val blockSamples: Int = 96_000,
+)
 internal data class VoicePrompt(val id: String, val turn: TurnToken, val version: Long, val reason: String,
                                 val candidates: List<RoomMember>, val expires: Instant)
 internal data class CaptureQuality(val condition: String, val count: Int, val version: Long, val expires: Instant)
@@ -36,6 +39,7 @@ internal class RoomSession(
     private val room: JoinedRoom,
     private val connection: Connection,
     private val audio: AudioSpool = AudioSpool(),
+    private val multichannel: MultichannelCapture = MultichannelCapture(),
 ) {
     private val session = UUID.randomUUID().toString()
     private val authorization = TurnAuthorization(session, SystemClock::elapsedRealtime)
@@ -56,6 +60,7 @@ internal class RoomSession(
     val minutes = finalization.asStateFlow()
     private val sensed = Channel<SensedSample>(Channel.CONFLATED)
     private val sampleSequence = AtomicLong()
+
 
     private fun sample(reading: AmbientReading, version: Long, active: Boolean) {
         sensed.trySend(SensedSample(reading, version, Instant.now(), sampleSequence.getAndIncrement(), active))
@@ -87,6 +92,7 @@ internal class RoomSession(
 
     fun disconnected() {
         MicrophoneService.instance?.disarm()
+        multichannel.seal()
         audio.sealSession(session)
         pendingVoice.value = null
         currentQuality.value = null
@@ -122,7 +128,9 @@ internal class RoomSession(
                                 message.put("turn_id", it.id).put("token_version", it.version)
                                     .put("last_produced_chunk_seq", audio.progress(it).produced)
                             }
-                            authorization.sent(message.getString("message_id"))
+                            val nonce = message.getString("message_id")
+                            authorization.sent(nonce)
+                            multichannel.sent(nonce)
                             deliver.publish("device.heartbeat", message, false)
                             lastAvailable = available
                             nextHeartbeat = now + 2_000
@@ -150,6 +158,7 @@ internal class RoomSession(
                             deliver.basicAck(live.envelope.deliveryTag, false)
                         }
                         val frame = audio.next(session, authorization.current)
+                        val channelChunk = multichannel.next()
                         val sample = sensed.tryReceive().getOrNull()
                         val view = state.value
                         if (sample != null && view?.version == sample.version && view.state == "ACTIVE" &&
@@ -166,7 +175,10 @@ internal class RoomSession(
                                 .put("snr_db", sample.reading.snrDb).put("clipped_fraction", sample.reading.clippedFraction)
                             deliver.publish("sensing.ambient", reading, false)
                         }
-                        if (frame != null) {
+                        if (channelChunk != null) {
+                            audioChannel.publish(channelChunk)
+                            multichannel.delivered(channelChunk)
+                        } else if (frame != null) {
                             audio.attempt(frame, session)
                             audioChannel.publish(frame)
                         } else if (event == null && live == null) delay(50)
@@ -183,6 +195,19 @@ internal class RoomSession(
             .messageId(message.getString("message_id")).contentType("application/json").build()
         basicPublish("tower.ingress.${room.deviceId}", route, properties, message.toString().toByteArray(Charsets.UTF_8))
         if (durable) waitForConfirmsOrDie(2_500)
+    }
+
+    private fun RabbitChannel.publish(chunk: ChannelChunk) {
+        val headers = mapOf(
+            "schema_version" to 4, "message_id" to chunk.id, "room_id" to room.roomId,
+            "device_id" to room.deviceId, "room_version" to chunk.version, "stream_id" to chunk.stream,
+            "chunk_seq" to chunk.sequence, "timestamp_utc" to chunk.start.toString(),
+            "capture_end_utc" to chunk.end.toString(), "final" to chunk.final,
+        )
+        val properties = AMQP.BasicProperties.Builder().deliveryMode(2).messageId(chunk.id)
+            .contentType("application/octet-stream").headers(headers).build()
+        basicPublish("tower.ingress.${room.deviceId}", "audio.frame", properties, chunk.pcm)
+        waitForConfirmsOrDie(2_500)
     }
 
     private fun RabbitChannel.publish(frame: AudioFrame) {
@@ -221,12 +246,28 @@ internal class RoomSession(
                         MicrophoneService.instance?.stopSensing()
                         sensed.tryReceive()
                     }
+                    if (state.value?.multichannel == true && next.version != state.value?.version) {
+                        MicrophoneService.instance?.stopCapture()
+                        multichannel.seal()
+                    }
                     state.value = next
+                    if (next.multichannel && next.state == "ACTIVE" && !MicrophoneService.isCapturing.value) {
+                        multichannel.deadline()?.let { captureChannel(next, it) }
+                    }
                     pendingVoice.value?.let { if (!matchesPrompt(next, it)) pendingVoice.value = null }
                     if (currentQuality.value?.version != next.version) currentQuality.value = null
                     next.turn?.takeIf { it.device == room.deviceId && it.phase == "CURRENT" }
                         ?.token?.takeIf { it == authorization.current }?.let(audio::activate)
                 }
+            }
+            "CAPTURE_CLOCK" -> {
+                val view = state.value ?: return null
+                if (!view.multichannel || view.version != message.getLong("room_version") ||
+                    session != message.optString("session_id")) return null
+                val deadline = multichannel.sync(message.getString("correlation_id"),
+                    Instant.parse(message.getString("timestamp_utc")),
+                    Instant.parse(message.getString("clock_sent_utc"))) ?: return null
+                if (view.state == "ACTIVE") captureChannel(view, deadline)
             }
             "MODE_PASSIVE_SENSING" -> {
                 val version = message.getLong("room_version")
@@ -348,6 +389,17 @@ internal class RoomSession(
         return null
     }
 
+    private suspend fun captureChannel(view: RoomSnapshot, deadline: Long) {
+        val service = MicrophoneService.instance ?: return
+        if (service.renew(deadline)) return
+        multichannel.seal()
+        val stream = multichannel.open(view.version, view.blockSamples)
+        if (!service.captureChannel(deadline, stream::append)) {
+            service.stopCapture()
+            multichannel.seal()
+        }
+    }
+
     private fun matchesPrompt(view: RoomSnapshot, prompt: VoicePrompt): Boolean =
         view.version == prompt.version && view.state == "ACTIVE" && view.turn?.device == room.deviceId &&
             view.turn.phase == "CURRENT" && view.turn.token == prompt.turn && prompt.expires.isAfter(Instant.now())
@@ -383,6 +435,7 @@ internal class RoomSession(
             RoomTurn(TurnToken(it.getString("turn_id"), it.getLong("token_version")),
                 it.getString("device_id"), it.getString("phase"))
         }
-        return RoomSnapshot(data.getLong("room_version"), data.getString("state"), members, turn)
+        return RoomSnapshot(data.getLong("room_version"), data.getString("state"), members, turn,
+            data.optBoolean("multichannel"), data.optInt("capture_block_samples", 96_000).coerceIn(16_000, 96_000))
     }
 }

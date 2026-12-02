@@ -2,7 +2,7 @@
 
 RF01–RF21 do [DEARS v2.3 local, § 3.1](dears/DEARS-v2.3.md). Os identificadores ligam [implementação](tickets/README.md) e [aceite](testes-e-evidencias.md).
 
-As tabelas abaixo preservam os critérios das salas v2.3. Consulte os critérios vigentes e sua relação com estes identificadores na [arquitetura da rede de sensores v3](rede-sensores-v3.md).
+As tabelas abaixo preservam os critérios das salas v2.3. Consulte os critérios vigentes e sua relação com estes identificadores na [arquitetura da rede de sensores v3](rede-sensores-v3.md) e na [transcrição multicanal](transcricao-multicanal.md#requisitos-do-modo-multicanal).
 
 | ID | Requisito | Critério observável |
 | --- | --- | --- |

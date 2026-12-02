@@ -13,12 +13,11 @@ import socket
 import ssl
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
-from urllib.request import ProxyHandler, build_opener
 from zipfile import ZipFile
 
-from alpha import BROKER_FILES, CONFIG, DATA, ROOT, stop_child
+from alpha import BROKER_FILES, CONFIG, DATA, ENTRY, SOURCE, stop_child
+from docker_runtime import ensure_docker
 
 
 def lan_addresses():
@@ -66,45 +65,13 @@ def select_address(requested, saved):
 
 
 def prepare_docker():
-    if not shutil.which("docker"):
-        locations = (
-            Path(os.environ["LOCALAPPDATA"]) / "Programs/DockerDesktop/resources/bin",
-            Path(os.environ["ProgramFiles"]) / "Docker/Docker/resources/bin",
-        )
-        for directory in locations:
-            if (directory / "docker.exe").is_file():
-                os.environ["PATH"] = str(directory) + os.pathsep + os.environ["PATH"]
-                break
-        else:
-            raise ValueError("Docker Desktop não encontrado. Instale-o e abra o atalho novamente.")
-    print("Verificando o Docker Desktop. Abra-o se estiver fechado.", flush=True)
-    deadline = time.monotonic() + 45
-    while time.monotonic() < deadline:
-        try:
-            result = subprocess.run(["docker", "info", "--format", "{{.OSType}}"], text=True,
-                                    capture_output=True, timeout=12)
-        except subprocess.TimeoutExpired:
-            continue
-        if result.returncode == 0:
-            if result.stdout.strip() != "linux":
-                raise ValueError("No Docker Desktop, selecione o modo de contêineres Linux.")
-            break
-        time.sleep(2)
-    else:
-        raise ValueError("O Docker Desktop não respondeu. Abra-o, espere o motor iniciar e abra "
-                         "novamente o atalho Tower AI Processamento.")
-
+    ensure_docker()
     for component in ("broker", "processamento"):
         active = subprocess.check_output(["docker", "ps", "-q", "--filter",
                                          f"label=com.docker.compose.project=tower-alpha-{component}"])
         if active.strip():
             raise ValueError("Já existe um serviço Tower AI ativo. Encerre o terminal que o iniciou. "
                              "Se restarem contêineres, pare apenas o grupo Tower AI no Docker Desktop.")
-    for image in ("rabbitmq:4.4.1", "postgres:18.7"):
-        if subprocess.run(["docker", "image", "inspect", image], stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL).returncode:
-            print(f"Baixando {image}. Este passo precisa de internet.", flush=True)
-            subprocess.run(["docker", "pull", image], check=True)
 
 
 def verify_broker_config(broker_config, bundle):
@@ -123,9 +90,9 @@ def check_workers(workers):
             raise RuntimeError(f"{name} encerrou com código {status}. Veja a mensagem acima.")
 
 
-def wait_for_tls(ip, port, tls, workers):
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
+def wait_for_tls(ip, port, tls, workers, *, timeout=120):
+    deadline = time.monotonic() + timeout if timeout is not None else None
+    while deadline is None or time.monotonic() < deadline:
         check_workers(workers)
         try:
             with socket.create_connection((str(ip), port), timeout=1) as conn:
@@ -152,59 +119,7 @@ def stop_service(process, command, env):
             print("O Docker não confirmou a parada deste serviço. Confira o grupo Tower AI.", flush=True)
 
 
-def local_models():
-    keys = ("whisper", "qwen", "llama")
-    saved = DATA / "modelos.json"
-    hints = ROOT / "modelos-locais.json"
-    for source in (saved, hints):
-        if not source.is_file():
-            continue
-        settings = json.loads(source.read_bytes())
-        paths = tuple(Path(settings[key]) for key in keys)
-        if (paths[0] / "model.bin").is_file() and (paths[0] / "tokenizer.json").is_file() and all(
-            path.is_file() for path in paths[1:]
-        ):
-            return paths
-
-    print("Configure os modelos locais uma vez. Cole o caminho completo de cada item.", flush=True)
-    paths = tuple(Path(input(prompt).strip().strip('"')).resolve(strict=True) for prompt in (
-        "Pasta do Whisper large-v3-turbo (com model.bin): ",
-        "Primeiro arquivo GGUF do Qwen2.5-7B-Instruct: ",
-        "Executável llama-server.exe: ",
-    ))
-    if not all((paths[0] / name).is_file() for name in ("model.bin", "tokenizer.json")) or not all(
-        path.is_file() for path in paths[1:]
-    ):
-        raise ValueError("Confira os caminhos dos modelos antes de iniciar a sala.")
-    saved.write_text(json.dumps(dict(zip(keys, map(str, paths)))), encoding="utf-8")
-    return paths
-
-
-def start_model_server(qwen, llama, workers, cleanup):
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        port = str(listener.getsockname()[1])
-    url = f"http://127.0.0.1:{port}"
-    process = subprocess.Popen([
-        str(llama), "--model", str(qwen), "--host", "127.0.0.1", "--port", port,
-        "--ctx-size", "8192", "--alias", "qwen2.5-7b-instruct", "--threads", "8",
-    ], creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-    cleanup.callback(stop_child, process)
-    workers.append(("Qwen", process))
-    http = build_opener(ProxyHandler({}))
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        check_workers(workers)
-        try:
-            with http.open(url + "/health", timeout=2) as response:
-                if json.load(response).get("status") == "ok":
-                    return url
-        except OSError:
-            time.sleep(0.5)
-    raise RuntimeError("O Qwen não ficou pronto. Confira o arquivo do modelo e a memória disponível.")
-
-
-def start_services(address, broker_command, broker_env, processing_command, public_ca, models):
+def start_services(address, broker_command, broker_env, processing_command, public_ca, capture_only):
     workers = []
     with ExitStack() as cleanup:
         def start(name, command, env, *options):
@@ -219,24 +134,9 @@ def start_services(address, broker_command, broker_env, processing_command, publ
         start("RabbitMQ", broker_command, broker_env)
         wait_for_tls(address, 8444, admin_tls, workers)
         ingress_tls = ssl.create_default_context(cafile=str(public_ca))
-        options = []
-        processing_env = os.environ.copy()
-        if models is not None:
-            print("Carregando os modelos locais para transcrição e ata...", flush=True)
-            whisper, qwen, llama = models
-            url = start_model_server(qwen, llama, workers, cleanup)
-            ready = Path(cleanup.enter_context(TemporaryDirectory(dir=DATA))) / "whisper-pronto"
-            processing_env["TOWER_STT_READY_FILE"] = str(ready)
-            options = ["--whisper", str(whisper), "--dispositivo", "cpu", "--qwen", url]
-        start("Processamento e PostgreSQL", processing_command, processing_env, *options)
-        wait_for_tls(address, 8443, ingress_tls, workers)
-        if models is not None:
-            deadline = time.monotonic() + 120
-            while not ready.is_file():
-                check_workers(workers)
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("O Whisper não ficou pronto. Veja a mensagem acima.")
-                time.sleep(0.5)
+        options = ["--captura-apenas"] if capture_only else []
+        start("Processamento e PostgreSQL", processing_command, os.environ.copy(), *options)
+        wait_for_tls(address, 8443, ingress_tls, workers, timeout=None if not capture_only else 120)
 
         def show_code():
             code = subprocess.check_output([*processing_command, "parear"], text=True).strip()
@@ -246,7 +146,7 @@ def start_services(address, broker_command, broker_env, processing_command, publ
 
         print(f"\nSala pronta para parear. No Android, use https://{address}:8443", flush=True)
         print(f"Copie este certificado para o Android e importe-o no app: {public_ca}", flush=True)
-        print("No app, use Coordenação → Parear → Criar sala → Conectar ao RabbitMQ.", flush=True)
+        print("No app, use Criar no primeiro celular e Conectar nos demais.", flush=True)
         show_code()
         print("[A] Certificado   [N] Novo código   [T] Atas e PDFs   [S] Parar a sala", flush=True)
         while True:
@@ -293,16 +193,13 @@ def prepare_and_start_room(requested, capture_only):
     if broker_config.exists():
         verify_broker_config(broker_config, bundle)
 
-    models = None if capture_only else local_models()
     prepare_docker()
     print(f"Preparando o processamento para o endereço {address}.", flush=True)
-    launcher = [sys.executable, "-B", str(ROOT / "alpha.py")]
-    requirements = ["--ia"] if models is not None else []
-    subprocess.run([*launcher, "preparar", *requirements], check=True)
-    interpreter = DATA / "venv/Scripts/python.exe"
-    processing_command = [str(interpreter), *launcher[1:]]
-    broker_command = [str(interpreter), "-B", str(ROOT / "broker/alpha.py")]
+    processing_command = [sys.executable, "-B", str(ENTRY / "alpha.py")]
+    broker_command = processing_command if SOURCE else [sys.executable, "-B", str(ENTRY / "broker/alpha.py")]
     broker_env = {**os.environ, "TOWER_ALPHA_DATA": str(broker_data)}
+    if SOURCE:
+        broker_env["TOWER_ALPHA_SOURCE_BROKER"] = "1"
     if saved is None:
         subprocess.run([*processing_command, "configurar", "--processamento", str(address),
                         "--broker", str(address)], check=True)
@@ -312,4 +209,4 @@ def prepare_and_start_room(requested, capture_only):
     android.mkdir(exist_ok=True)
     public_ca = android / "ca.crt"
     shutil.copyfile(CONFIG / "ca.crt", public_ca)
-    start_services(address, broker_command, broker_env, processing_command, public_ca, models)
+    start_services(address, broker_command, broker_env, processing_command, public_ca, capture_only)

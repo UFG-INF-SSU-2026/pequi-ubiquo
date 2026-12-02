@@ -31,7 +31,10 @@ def discard_expired(repository, *, now=None):
                     """UPDATE audio_frames f SET pcm=NULL,purged_at=%s FROM speaking_turns t
                        WHERE f.turn_id=t.turn_id AND t.room_id=%s AND f.pcm IS NOT NULL""", (now, room),
                 )
+                conn.execute("DELETE FROM multichannel_chunks WHERE room_id=%s", (room,))
             if ended <= text_limit:
+                conn.execute("DELETE FROM multichannel_transcripts t USING transcript_snapshots s "
+                             "WHERE t.snapshot_id=s.snapshot_id AND s.room_id=%s", (room,))
                 conn.execute("DELETE FROM snapshot_segments WHERE room_id=%s", (room,))
                 conn.execute(
                     """DELETE FROM transcript_segments f USING speaking_turns t

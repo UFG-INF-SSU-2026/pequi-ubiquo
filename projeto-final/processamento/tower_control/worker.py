@@ -3,7 +3,7 @@ import logging
 import os
 import time
 from contextlib import ExitStack
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -77,6 +77,12 @@ class RoomBroker:
         else:
             self.reader.basic_ack(method.delivery_tag)
         return True
+
+    def _publish_control(self, event):
+        data = event.payload
+        if data.get("command") == "CAPTURE_CLOCK":
+            data = {**data, "clock_sent_utc": datetime.now(timezone.utc).isoformat()}
+        self.writer(event.exchange, event.routing_key, json.dumps(data).encode(), event.event_id)
 
     def _publish_audio(self, event):
         if event.body is None:
@@ -166,8 +172,7 @@ class RoomBroker:
                     break
                 activity = True
         sources = {
-            "tower.control.ex": lambda event: self.writer(event.exchange, event.routing_key,
-                                                          json.dumps(event.payload).encode(), event.event_id),
+            "tower.control.ex": self._publish_control,
             REQUEST_EXCHANGE: lambda event: self.writer(event.exchange, event.routing_key,
                                                          json.dumps(event.payload).encode(), event.event_id),
             BUILD_EXCHANGE: lambda event: self.writer(event.exchange, event.routing_key,
@@ -182,6 +187,25 @@ class RoomBroker:
                     break
                 activity = True
         return activity
+
+
+def control_rooms(conn):
+    return {row[0] for row in conn.execute(
+        """SELECT i.room_id FROM room_ingress i JOIN rooms r USING (room_id)
+           WHERE EXISTS (
+               SELECT 1 FROM ingress_enrollments e
+               WHERE e.room_id=i.room_id AND e.broker_provisioned_at IS NOT NULL
+           ) AND (
+               r.state <> 'CLOSED' OR EXISTS (
+                   SELECT 1 FROM ingress_enrollments e JOIN devices d USING (room_id,device_id)
+                   WHERE e.room_id=i.room_id AND e.broker_provisioned_at IS NOT NULL
+                     AND e.expires_at > clock_timestamp() AND d.revoked_at IS NULL
+               ) OR EXISTS (
+                   SELECT 1 FROM outbox o WHERE o.room_id=i.room_id AND o.published_at IS NULL
+                     AND o.exchange IN ('tower.control.ex','tower.live.ex')
+               )
+           )""",
+    )}
 
 
 def serve(store, endpoint, ca, validator, orchestrator):
@@ -201,16 +225,7 @@ def serve(store, endpoint, ca, validator, orchestrator):
             control.recover(room_id)
         while True:
             activity = False
-            known = {row[0] for row in lock.execute(
-                """SELECT i.room_id FROM room_ingress i JOIN rooms r USING (room_id)
-                   WHERE r.state <> 'CLOSED' OR EXISTS (
-                       SELECT 1 FROM ingress_enrollments e JOIN devices d USING (room_id,device_id)
-                       WHERE e.room_id=i.room_id AND e.expires_at > clock_timestamp() AND d.revoked_at IS NULL
-                   ) OR EXISTS (
-                       SELECT 1 FROM outbox o WHERE o.room_id=i.room_id AND o.published_at IS NULL
-                         AND o.exchange IN ('tower.control.ex','tower.live.ex')
-                   )""",
-            )}
+            known = control_rooms(lock)
             for room_id in rooms.keys() - known:
                 rooms.pop(room_id)[0].close()
                 next_connect.pop(room_id, None)
@@ -231,7 +246,7 @@ def serve(store, endpoint, ca, validator, orchestrator):
                             resources.callback(cleanup.close)
                             rooms[room_id] = cleanup, adapter
                     activity |= rooms[room_id][1].step()
-                except (pika.exceptions.AMQPError, OSError):
+                except (pika.exceptions.AMQPError, OSError, psycopg.OperationalError, psycopg.InterfaceError) as exc:
                     stale = rooms.pop(room_id, None)
                     if stale:
                         try:
@@ -239,7 +254,8 @@ def serve(store, endpoint, ca, validator, orchestrator):
                         except (pika.exceptions.AMQPError, OSError):
                             pass
                     next_connect[room_id] = time.monotonic() + 1
-                    logging.warning("Conexão AMQPS do controle indisponível. Nova tentativa em 1 s.")
+                    detail = exc if isinstance(exc, pika.exceptions.ChannelClosedByBroker) else type(exc).__name__
+                    logging.warning("Controle da sala %s: %s. Nova tentativa em 1 s.", room_id, detail)
             if not activity:
                 time.sleep(.1)
 

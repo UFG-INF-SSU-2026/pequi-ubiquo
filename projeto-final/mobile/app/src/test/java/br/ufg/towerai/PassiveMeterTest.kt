@@ -14,6 +14,21 @@ import kotlin.random.Random
 
 class PassiveMeterTest {
     @Test
+    fun detectsQuietVoiceAboveTheNoiseFloor() {
+        val readings = mutableListOf<AmbientReading>()
+        val meter = PassiveMeter(readings::add)
+        val random = Random(32)
+        val roomNoise = ShortArray(16_000) { random.nextInt(-25, 26).toShort() }
+        meter.append(roomNoise, roomNoise.size)
+        val voice = ShortArray(16_000) { (185 * sin(2 * PI * 220 * it / 16_000)).toInt().toShort() }
+        meter.append(voice, voice.size)
+        assertFalse(readings.first().speech)
+        assertTrue(readings.last().dbfs in -50.0..-45.0)
+        assertTrue(readings.last().speech)
+        assertTrue(readings.last().snrDb >= 6)
+    }
+
+    @Test
     fun reportsOnlyAggregatesAtOneSecondAndDetectsVoicedEnergy() {
         val readings = mutableListOf<AmbientReading>()
         val meter = PassiveMeter(readings::add)

@@ -11,8 +11,8 @@ android {
         applicationId = "br.ufg.towerai.finalapp"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.0-alpha.3"
+        versionCode = 7
+        versionName = rootProject.projectDir.parentFile.resolve("release/versao.txt").readText().trim()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

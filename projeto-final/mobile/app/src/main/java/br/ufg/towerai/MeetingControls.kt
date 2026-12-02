@@ -33,9 +33,10 @@ import com.rabbitmq.client.Connection
 import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: AudioSpool) {
+internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: AudioSpool,
+                          multichannel: MultichannelCapture = MultichannelCapture()) {
     val context = LocalContext.current
-    val client = remember(connection) { RoomSession(room, connection, audio) }
+    val client = remember(connection) { RoomSession(room, connection, audio, multichannel) }
     val snapshot by client.snapshot.collectAsState()
     val feedback by client.feedback.collectAsState()
     val available by MicrophoneService.isAvailable.collectAsState()
@@ -83,7 +84,9 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
         }
         MeetingControls(view, room.deviceId, room.role == "COORDINATOR", available, capturing,
             sensorNetwork = room.sensorNetwork, send = client::command)
-        if (room.sensorNetwork && view.state in setOf("WAITING", "ACTIVE", "PAUSED")) {
+        if (view.multichannel && view.state == "ACTIVE") {
+            Text(if (capturing) "Microfone captando" else "Microfone sem captação")
+        } else if (room.sensorNetwork && view.state in setOf("WAITING", "ACTIVE", "PAUSED")) {
             val current = view.turn?.takeIf { view.state == "ACTIVE" && it.phase == "CURRENT" }
             AudioCaptureIndicator(
                 recording = capturing || sensing,
@@ -100,7 +103,9 @@ internal fun MeetingPanel(room: JoinedRoom, connection: Connection, audio: Audio
             VoicePromptDialog(prompt) { target, confirm -> client.replyVoice(prompt, target, confirm) }
         }
         minutes?.takeIf { it.version == view.version }?.let { status ->
-            MinutesPanel(status, room.role == "COORDINATOR") { action -> client.command(action, view) }
+            MinutesPanel(status, room.role == "COORDINATOR", multichannel = view.multichannel) { action ->
+                client.command(action, view)
+            }
         }
     }
 }

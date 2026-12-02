@@ -7,6 +7,7 @@ DefaultDirName={localappdata}\Programs\TowerAI\{#TowerComponent}
 DefaultGroupName=Tower AI
 PrivilegesRequired=lowest
 MinVersion=10.0
+ArchitecturesAllowed=x64compatible
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
@@ -32,4 +33,4 @@ Name: "{userdesktop}\Tower AI {#TowerDisplay}"; Filename: "{cmd}"; Parameters: "
 Name: "{group}\Tower AI {#TowerDisplay} (guia)"; Filename: "{app}\README.md"
 
 [Run]
-Filename: "{userdesktop}\Tower AI {#TowerDisplay}.lnk"; Description: "Abrir terminal do Tower AI {#TowerDisplay}"; Flags: postinstall shellexec skipifsilent
+Filename: "{group}\Tower AI {#TowerDisplay} (terminal).lnk"; Description: "Abrir terminal do Tower AI {#TowerDisplay}"; Flags: postinstall shellexec skipifsilent

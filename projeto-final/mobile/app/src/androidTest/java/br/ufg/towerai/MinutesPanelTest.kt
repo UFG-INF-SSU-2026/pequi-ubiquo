@@ -18,7 +18,7 @@ class MinutesPanelTest {
         val actions = mutableListOf<String>()
         val admin = mutableStateOf(false)
         val status = MinutesStatus("LOSS", "CAPTURE_LOSS", 4, null, listOf("Turno 1 · frames 1 a 1 ausentes"))
-        compose.setContent { Column { MinutesPanel(status, admin.value, actions::add) } }
+        compose.setContent { Column { MinutesPanel(status, admin.value, send = actions::add) } }
         compose.onNodeWithText("Revisar lacunas e gerar ata parcial").assertDoesNotExist()
         compose.runOnIdle { admin.value = true }
         compose.onNodeWithText("Revisar lacunas e gerar ata parcial").performClick()

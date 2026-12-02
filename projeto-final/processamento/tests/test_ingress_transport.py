@@ -29,7 +29,7 @@ from broker_client import open_connection, publisher
 from certificate_fixture import client_csr, server_credential, test_authority
 from postgres_fixture import PostgresFixture, docker
 from tower_control.control import RoomControl
-from tower_control.worker import RoomBroker
+from tower_control.worker import RoomBroker, control_rooms
 from tower_intent.worker import RoomIntent
 from tower_intent.rules import classify
 from tower_minutes.history import History
@@ -261,7 +261,13 @@ class IngressTransportTests(PostgresFixture):
                     "action": "RETRY_MINUTES", "expected_room_version": control.snapshot(room_id)["room_version"],
                 }), expected)
             refreshed = Minutes(Store(self.dsn), render_dir)
-            self.minutes_pump(adapter, stt, RoomMinutes(room_id, refreshed, roles["minutes"], self.minutes_model))
+
+            def model_with_unverified_citation(items):
+                choices = self.minutes_model(items)
+                choices["decisions"].append({"evidence": items[0]["evidence"], "quote": "Contratar outro fornecedor."})
+                return choices
+
+            self.minutes_pump(adapter, stt, RoomMinutes(room_id, refreshed, roles["minutes"], model_with_unverified_citation))
             self.assertEqual(control.snapshot(room_id)["state"], "CLOSED")
             with store.connection() as conn:
                 result = conn.execute("SELECT snapshot_id,job_id,stage FROM room_finalizations WHERE room_id=%s",
@@ -278,6 +284,11 @@ class IngressTransportTests(PostgresFixture):
                 thread = Thread(target=catalog.serve_forever, daemon=True)
                 thread.start()
                 try:
+                    with closing(HTTPConnection("127.0.0.1", catalog.server_port, timeout=5)) as connection:
+                        connection.request("GET", "/favicon.ico")
+                        with connection.getresponse() as response:
+                            self.assertEqual(response.status, 204)
+                            self.assertEqual(response.read(), b"")
                     for path, content, disposition in (
                         ("/", "text/html", None),
                         (f"/ver/{original}/1.pdf", "application/pdf", "inline"),
@@ -301,6 +312,8 @@ class IngressTransportTests(PostgresFixture):
             extracted = " ".join(" ".join(page.extract_text().split()) for page in pdf.pages)
             for expected in ("Registro completo", "Decidimos publicar o manual", "Ana Costa", "sexta-feira", "E0002"):
                 self.assertIn(expected, extracted)
+            self.assertIn("A síntese omitiu conteúdo", extracted)
+            self.assertNotIn("Contratar outro fornecedor", extracted)
             self.assertEqual(list(pdf.attachments), [])
             for client, connection in clients:
                 with self.subTest(device=client["device_id"]):
@@ -378,6 +391,53 @@ class IngressTransportTests(PostgresFixture):
             output = os.environ.get("TOWER_MINUTES_SAMPLE_DIR")
             if output:
                 repository.save(record["snapshot_id"], 1, Path(output).resolve() / "ta12-ata-parcial.pdf")
+
+    def test_final_asr_waits_for_room_end_and_transcribes_six_second_blocks(self):
+        with ExitStack() as stack:
+            room, roles, coord, _, _, store, folder = self.minutes_environment(stack)
+            room_id = room["room_id"]
+            control = RoomControl(store)
+            adapter = RoomBroker(control, room_id, roles["validator"], roles["orchestrator"])
+            send = publisher(coord.channel())
+            calls = []
+
+            def decode(pcm):
+                calls.append((len(pcm), pcm[0]))
+                return "Publicação do manual." if pcm[0] == 1 else "Revisão confirmada."
+
+            stt = RoomSTT(store, room_id, roles["stt"], decode, final_only=True)
+            repository = Minutes(store, folder / "artefatos")
+            minutes = RoomMinutes(room_id, repository, roles["minutes"], self.minutes_model)
+            first, session = self.stt_start(control, room)
+            for index in range(13):
+                self.stt_frame(send, room, first, session, index, b"\1\0" * 8000)
+                self.minutes_pump(adapter, stt, minutes, 1)
+            self.assertEqual(calls, [])
+            self.stt_stop(control, room, 12, 12, "PAUSE")
+            self.minutes_pump(adapter, stt, minutes)
+            self.assertEqual(calls, [])
+
+            second, session = self.stt_start(control, room, "RESUME")
+            self.stt_frame(send, room, second, session, 0, b"\2\0" * 8000)
+            self.minutes_pump(adapter, stt, minutes)
+            self.assertEqual(calls, [])
+            self.stt_stop(control, room, 0, 1)
+            self.minutes_pump(adapter, stt, minutes, 5)
+            self.assertEqual(calls, [(192_000, 1), (16_000, 1)])
+            self.assertEqual(control.snapshot(room_id)["state"], "FINALIZING")
+
+            self.stt_frame(send, room, second, session, 1, b"\2\0" * 1600)
+            self.minutes_pump(adapter, stt, minutes, 12)
+            self.assertEqual(calls, [(192_000, 1), (16_000, 1), (19_200, 2)])
+            self.assertEqual(control.snapshot(room_id)["state"], "CLOSED")
+            with store.connection() as conn:
+                rows = conn.execute("""SELECT t.token_version,f.start_offset,f.end_offset
+                                       FROM transcript_segments f JOIN speaking_turns t USING(turn_id)
+                                       WHERE t.room_id=%s ORDER BY t.token_version,f.start_offset""", (room_id,)).fetchall()
+                self.assertEqual(rows, [(1, 0, 96_000), (1, 96_000, 104_000), (2, 0, 9600)])
+                self.assertIsNone(conn.execute("""SELECT 1 FROM outbox WHERE room_id=%s
+                                                 AND routing_key='transcript.partial' LIMIT 1""", (room_id,)).fetchone())
+            self.assertEqual(len(repository.available()), 1)
 
     def acoustic_member(self, stack, room, given, family):
         key = ec.generate_private_key(ec.SECP256R1())
@@ -707,6 +767,12 @@ class IngressTransportTests(PostgresFixture):
             self.assertEqual(history[0]["segments"][0]["speaker"], "Maria Eduarda Costa")
 
     def test_stt_drain_separates_audio_on_each_side_of_an_explicit_gap(self):
+        self.exercise_stt_gap(final_only=False)
+
+    def test_final_asr_keeps_audio_on_each_side_of_an_explicit_gap(self):
+        self.exercise_stt_gap(final_only=True)
+
+    def exercise_stt_gap(self, *, final_only):
         with ExitStack() as stack:
             room, roles, coord = self.stt_room(stack)
             room_id = room["room_id"]
@@ -721,9 +787,10 @@ class IngressTransportTests(PostgresFixture):
 
             def decode(pcm):
                 inputs.append(pcm)
-                return (Word(0, 4000, "antes" if len(inputs) == 1 else "depois"),)
+                text = "antes" if len(inputs) == 1 else "depois"
+                return text if final_only else (Word(0, 4000, text),)
 
-            worker = RoomSTT(store, room_id, roles["stt"], decode)
+            worker = RoomSTT(store, room_id, roles["stt"], decode, final_only=final_only)
             for seq, body in [(0, b"\1\0" * 8000), (2, b"\2\0" * 8000)]:
                 self.stt_frame(send, room, turn, session, seq, body)
                 adapter.step()
@@ -964,8 +1031,22 @@ class IngressTransportTests(PostgresFixture):
         credential = self.install_issued("sensor-pair", paired, host)
         self.assertEqual(self.request("/v3/rooms", {**notice, "duration_seconds": 0}, credential, "sensor-room")[0], 400)
         request = {**notice, "duration_seconds": 120}
-        status, room = self.request("/v3/rooms", request, credential, "sensor-room")
+        sync = self.service.sync_broker
+        visible_during_sync = []
+
+        def observe_sync(payload):
+            room_id = payload["room_id"]
+            with Store(self.dsn).connection() as conn:
+                visible_during_sync.append(room_id in control_rooms(conn))
+                sync(payload)
+                visible_during_sync.append(room_id in control_rooms(conn))
+
+        with patch.object(self.service, "sync_broker", side_effect=observe_sync):
+            status, room = self.request("/v3/rooms", request, credential, "sensor-room")
         self.assertEqual(status, 201, room)
+        self.assertEqual(visible_during_sync, [False, False])
+        with Store(self.dsn).connection() as conn:
+            self.assertIn(room["room_id"], control_rooms(conn))
         self.assertRegex(room["join_key"], r"^[0-9]{6}$")
         self.assertEqual(self.request("/v3/rooms", request, credential, "sensor-room"), (201, room))
 
@@ -1049,7 +1130,158 @@ class IngressTransportTests(PostgresFixture):
             self.assertEqual({item["device_id"] for item in control.snapshot(room["room_id"])["members"]},
                              {room["device_id"], member["device_id"]})
 
+    def test_multichannel_capture_deduplicates_per_device_and_builds_minutes_after_drain(self):
+        self.exercise_multichannel_capture()
+
+    @unittest.skipUnless(os.environ.get("TOWER_MULTICHANNEL_TEST_CORPUS")
+                         and os.environ.get("TOWER_MINUTES_TEST_URL"),
+                         "TA14 multicanal requer o corpus local e os modelos reais")
+    def test_multichannel_real_models_publish_the_minutes_pdf(self):
+        self.exercise_multichannel_capture(Path(os.environ["TOWER_MULTICHANNEL_TEST_CORPUS"]))
+
+    def exercise_multichannel_capture(self, corpus=None):
+        import wave
+        from pika.data import LongLong
+        from pypdf import PdfReader
+        from tower_minutes.model import LocalMinutes
+        from tower_multichannel.pipeline import process
+
+        samples_by_channel = []
+        if corpus:
+            manifest = json.loads(corpus.read_text(encoding="utf-8"))
+            for channel in manifest["channels"]:
+                with wave.open(str(corpus.parent / channel["wav"]), "rb") as wav:
+                    self.assertEqual((wav.getframerate(), wav.getnchannels(), wav.getsampwidth()), (16_000, 1, 2))
+                    samples_by_channel.append(wav.readframes(wav.getnframes()))
+        else:
+            samples_by_channel = [bytes([index + 1, 0]) * 96_000 for index in range(2)]
+
+        with ExitStack() as stack:
+            host_key = ec.generate_private_key(ec.SECP256R1())
+            notice = {"csr_pem": client_csr(host_key), "capture_notice_acknowledged": True}
+            status, paired = self.request("/v3/host/pair", {**notice, "pairing_code": self.service.new_pairing_code()})
+            self.assertEqual(status, 201, paired)
+            files = self.install_issued("multi-pair", paired, host_key)
+            with patch.object(self.service, "multichannel", True):
+                status, room = self.request("/v3/rooms", notice, files, uuid4().hex)
+            self.assertEqual(status, 201, room)
+            clients = [(room, host_key)]
+            for _ in samples_by_channel[1:]:
+                key = ec.generate_private_key(ec.SECP256R1())
+                status, member = self.request("/v3/rooms/join",
+                    {**notice, "csr_pem": client_csr(key), "join_code": room["join_key"]}, request_id=uuid4().hex)
+                self.assertEqual(status, 201, member)
+                clients.append((member, key))
+            rid = room["room_id"]
+
+            def connect(credentials, owner=stack):
+                return owner.enter_context(open_connection("127.0.0.1", self.broker_port, rid, self.ca, credentials))
+
+            roles = {}
+            for role in ("validator", "orchestrator", "minutes"):
+                key = ec.generate_private_key(ec.SECP256R1())
+                certificate = self.authority.issue(f"tower-svc-{role}", key.public_key(), datetime.now(timezone.utc))
+                roles[role] = connect(self.write_credential(f"multi-{role}", certificate, key))
+            origin = now = datetime.now(timezone.utc)
+            store = Store(self.dsn)
+            control = RoomControl(store, lambda: now)
+            adapter = RoomBroker(control, rid, roles["validator"], roles["orchestrator"])
+            for client, _ in clients:
+                device = client["device_id"]
+                self.assertEqual(control.receive(rid, device, "device.heartbeat", {
+                    "schema_version": 2, "message_id": uuid4().hex, "room_id": rid, "session_id": device,
+                    "available": True,
+                }), "ACCEPTED")
+            self.stt_action(control, room, "room.command", action="START",
+                            expected_room_version=control.snapshot(rid)["room_version"])
+            view = control.snapshot(rid)
+            self.assertEqual(view["state"], "ACTIVE")
+            self.assertTrue(view["multichannel"])
+            self.assertIsNone(view["turn"])
+            now += timedelta(seconds=max(map(len, samples_by_channel)) / 32_000)
+            blobs = {}
+            device_links = stack.enter_context(ExitStack())
+            for index, ((client, key), signal) in enumerate(zip(clients, samples_by_channel)):
+                device = client["device_id"]
+                credential = self.install_issued(f"multi-device-{index}", client, key)
+                writer = publisher(connect(credential, device_links).channel())
+                stream_id = uuid4().hex
+                for sequence, start in enumerate(range(0, len(signal), 192_000)):
+                    pcm = signal[start:start + 192_000]
+                    end = start + len(pcm)
+                    blobs[device, sequence] = pcm
+                    mid = uuid4().hex
+                    headers = {"schema_version": 4, "message_id": mid, "room_id": rid, "device_id": device,
+                               "room_version": LongLong(view["room_version"]), "stream_id": stream_id,
+                               "chunk_seq": LongLong(sequence),
+                               "timestamp_utc": (origin + timedelta(seconds=start / 32_000)).isoformat(),
+                               "capture_end_utc": (origin + timedelta(seconds=end / 32_000)).isoformat(),
+                               "final": end == len(signal)}
+                    for _ in range(2 if sequence == 0 else 1):
+                        writer(f"tower.ingress.{device}", "audio.frame", pcm, mid,
+                               content_type="application/octet-stream", headers=headers)
+            for _ in range(max(map(len, samples_by_channel)) // 192_000 + 3):
+                adapter.step()
+            device_links.close()
+            self.stt_action(control, room, "room.command", action="END",
+                            expected_room_version=view["room_version"])
+            folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="tower-multichannel-")))
+            repository = Minutes(store, folder)
+            model = LocalMinutes(os.environ["TOWER_MINUTES_TEST_URL"]) if corpus else self.minutes_model
+            executor = stack.enter_context(ThreadPoolExecutor(max_workers=1)) if corpus else None
+            worker = RoomMinutes(rid, repository, roles["minutes"], model, executor=executor)
+            self.assertFalse(worker.step())
+
+            def acoustic(started, periods, chunks, read_pcm):
+                self.assertEqual(started, origin)
+                self.assertEqual(list(periods.values()), [(origin, now - timedelta(seconds=12))])
+                self.assertEqual({(row["device_id"], row["seq"]): read_pcm(row) for row in chunks}, blobs)
+                self.assertEqual(len(chunks), len(blobs))
+                if corpus:
+                    return process(started, periods, chunks, read_pcm)
+                return {"warnings": [], "net_audio_ms": 6000, "segments": [{
+                    "speaker_id": "SPEAKER_00", "start_ms": 1000, "end_ms": 2300,
+                    "text": "Decidimos revisar a arquitetura.", "overlapping": True,
+                    "confidence": .9, "low_confidence": False,
+                }]}
+
+            now += timedelta(seconds=12)
+            with patch("tower_multichannel.pipeline.process", side_effect=acoustic) as run:
+                deadline = time.monotonic() + (360 if corpus else 5)
+                while control.snapshot(rid)["state"] == "FINALIZING" and time.monotonic() < deadline:
+                    adapter.next_tick = 0
+                    adapter.step()
+                    worker.step()
+                    if corpus:
+                        time.sleep(.1)
+                self.assertEqual(run.call_count, 1)
+            self.assertEqual(control.snapshot(rid)["state"], "CLOSED")
+            pdf = repository.available()[0]
+            path = folder / pdf["local_path"]
+            text = " ".join(page.extract_text() for page in PdfReader(path).pages)
+            self.assertIn("SPEAKER_00", text)
+            if not corpus:
+                self.assertIn("fala sobreposta", text)
+            with store.connection() as conn:
+                result, = conn.execute("SELECT result FROM multichannel_transcripts WHERE snapshot_id=%s",
+                                       (pdf["snapshot_id"],)).fetchone()
+            if corpus:
+                self.assertEqual(result["channels"], len(samples_by_channel))
+                if destination := os.environ.get("TOWER_MULTICHANNEL_TEST_EVIDENCE"):
+                    target = Path(destination)
+                    target.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(path, target / "ata-alpha6.pdf")
+                    (target / "transcricao-alpha6.json").write_text(
+                        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8",
+                    )
+
     def test_sensor_source_switches_after_three_quality_windows_through_rabbitmq(self):
+        self.exercise_sensor_source(with_active_readings=True)
+
+    def test_sensor_source_switches_and_admits_member_audio_without_holder_readings(self):
+        self.exercise_sensor_source(with_active_readings=False)
+
+    def exercise_sensor_source(self, *, with_active_readings):
         with ExitStack() as stack:
             host_key = ec.generate_private_key(ec.SECP256R1())
             notice = {"csr_pem": client_csr(host_key), "capture_notice_acknowledged": True}
@@ -1096,6 +1328,8 @@ class IngressTransportTests(PostgresFixture):
                 for index, device in enumerate(devices):
                     heartbeat = {"turn_id": turn["turn_id"], "token_version": turn["token_version"]} if index == 0 else {}
                     send(device, "device.heartbeat", session_id=device, available=True, **heartbeat)
+                    if index == 0 and not with_active_readings:
+                        continue
                     identifier = uuid4().hex
                     candidate = {"schema_version": 3, "room_id": rid, "device_id": device, "session_id": device,
                                  "message_id": identifier, "timestamp_utc": now.isoformat(), "room_version": version,
@@ -1110,7 +1344,16 @@ class IngressTransportTests(PostgresFixture):
             self.assertEqual(send(devices[0], "device.ack", ack="ACK_REVOKED", turn_id=turn["turn_id"],
                                   token_version=turn["token_version"], correlation_id=observed["revoke_message_id"]),
                              "ACCEPTED")
-            self.assertEqual(control.snapshot(rid)["turn"]["device_id"], devices[1])
+            offered = control.snapshot(rid)["turn"]
+            self.assertEqual(offered["device_id"], devices[1])
+            self.assertEqual(send(devices[1], "device.ack", ack="ACK_ACTIVE", turn_id=offered["turn_id"],
+                                  token_version=offered["token_version"], correlation_id=offered["grant_message_id"]),
+                             "ACCEPTED")
+            self.stt_frame(ports[1], member, offered, devices[1], 0, b"\1\0" * 8000)
+            adapter.step()
+            with control.store.connection() as conn:
+                self.assertEqual(conn.execute("SELECT byte_size FROM audio_frames WHERE turn_id=%s",
+                                              (offered["turn_id"],)).fetchone(), (16000,))
 
     @unittest.skipUnless(os.environ.get("TOWER_ANDROID_TEST_SERIAL"), "Bancada Android é opcional nesta suíte")
     def test_android_keystore_certificate_connects_to_rabbitmq(self):

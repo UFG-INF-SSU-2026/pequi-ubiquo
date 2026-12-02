@@ -1,0 +1,10 @@
+# Install torch separately, then build the desh2608/gss source with --no-build-isolation.
+setuptools
+wheel
+numpy>=2.0,<2.5
+cupy-cuda12x[ctk]>=14,<15
+cytoolz
+urllib3
+lhotse>=1.30,<2
+soundfile
+cached_property

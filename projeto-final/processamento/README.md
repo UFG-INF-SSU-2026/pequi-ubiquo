@@ -8,7 +8,7 @@ Trilha inicial [persistência](../docs/tickets/TF-02-postgresql.md), [ingresso](
 
 ## Rede de sensores acústicos v3
 
-O ingresso v3 recebe a chave pública do aparelho, atribui o controle ao criador e aceita membros pelo código de seis dígitos. O orquestrador escolhe uma fonte de PCM a partir das medições enviadas em `sensing.ambient`. Ajuste `TOWER_MIC_MARGIN_DB`, `TOWER_MIC_CONSECUTIVE_WINDOWS`, `TOWER_MIC_MIN_DWELL_SECONDS` e `TOWER_MIC_MAX_CLIPPED_FRACTION` no ambiente do controle quando for necessário calibrar a seleção. Os valores iniciais são 3 dB, três leituras, cinco segundos e 0,03 de saturação, respectivamente. [Contratos e critérios v3](../docs/rede-sensores-v3.md)
+O ingresso v3 recebe a chave pública do aparelho, atribui o controle ao criador e aceita membros pelo código de seis dígitos. Na Beta 1.0, os aparelhos autorizados captam simultaneamente e o Processamento inicia a inferência depois do dreno. A seleção por `sensing.ambient` pertence ao modo anterior de fonte única. [Arquitetura da Beta](../docs/rede-sensores-v3.md) · [Instalação e operação](../release/README.md)
 
 O catálogo pode rodar com `python -B -m tower_minutes.web --bind 127.0.0.1 --port 8780`. Use o mesmo `TOWER_DATABASE_URL` e `TOWER_MINUTES_DIR` do gerador. O instalador oferece configuração de endereço e inicia o catálogo local quando a origem HTTP aponta para o computador de processamento. [Guia do instalador](../release/README.md)
 
@@ -96,6 +96,8 @@ Aplique as migrações e execute `python -B -m tower_control.worker` com o ingre
 O controle aceita comandos e ACKs do APK, usa heartbeat e revoga concessões vencidas. O validador admite PCM do titular vigente e recupera as lacunas autorizadas pelo corte. Uma transação grava o frame, o recibo privado para o APK e a referência de encaminhamento. A outbox publica o PCM de `audio_frames` na fila `q.audio.chunks` com ID estável e hash SHA-256. A janela inicial de recuperação é de 30 s desde o corte e deixa os intervalos restantes como `IRRECOVERABLE`. [Áudio durável](../docs/tickets/TF-08-audio-duravel.md)
 
 ## Transcrição local
+
+Por padrão, o worker de atas reconstrói os canais e executa Pyannote, GPU-GSS quando disponível e Faster-Whisper após drenar o áudio. Os procedimentos abaixo atendem ao modo legado de fonte única. [Preparação offline e operação](../docs/transcricao-multicanal.md#execução-local)
 
 Aplique as migrações, prepare `requirements-stt.txt` e as bibliotecas CUDA da bancada, e disponibilize o checkpoint convertido local do **Whisper large-v3-turbo**. Informe o diretório em `TOWER_STT_MODEL_PATH`. O worker exige os pesos e o tokenizer locais e executa em CUDA/FP16 por padrão. Emita um certificado cliente com CN `tower-svc-stt` e configure `TOWER_STT_CERT` e `TOWER_STT_KEY`. Reuse `TOWER_DATABASE_URL`, `TOWER_AMQPS_URI` e `TOWER_AMQP_CA` do controle. [Runtime faster-whisper](https://github.com/SYSTRAN/faster-whisper/tree/v1.2.1)
 

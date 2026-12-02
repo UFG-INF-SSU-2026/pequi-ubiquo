@@ -1,3 +1,4 @@
+from contextlib import closing, nullcontext
 import json
 import logging
 import os
@@ -17,18 +18,21 @@ from tower_persistence.store import Store
 
 from .incremental import CADENCE, FIRST_WINDOW, MAX_WINDOW, RATE, Word, advance
 from .model import LocalWhisper
+from .qwen import QwenASR
 from .storage import EXCHANGE, PARTIAL_ROUTE, Transcripts
 
 
 LOGGER = logging.getLogger(__name__)
+FINAL_BLOCK = 6 * RATE
 
 
 class RoomSTT:
-    def __init__(self, store, room, connection, decoder):
+    def __init__(self, store, room, connection, decoder, *, final_only=False):
         self.room = room
         self.repo = Transcripts(store)
         self.connection = connection
         self.decoder = decoder
+        self.final_only = final_only
         self.reader = connection.channel()
         self.publish = publisher(connection.channel())
         self.previous = {}
@@ -56,13 +60,13 @@ class RoomSTT:
     def step(self):
         self.connection.process_data_events()
         queue_depth = self._consume_hints()
-        rows = self.repo.turns(self.room)
+        rows = self.repo.turns(self.room, final_only=self.final_only)
         active = {row["turn_id"] for row in rows}
         for turn_id in self.previous.keys() - active:
             del self.previous[turn_id]
         changed = False
         for turn in rows:
-            changed |= self._step_turn(turn, queue_depth)
+            changed |= self._final_block(turn) if self.final_only else self._step_turn(turn, queue_depth)
         for _ in range(32):
             if not self.repo.store.publish_next(
                 lambda event: self._send(event.exchange, event.routing_key, event.payload),
@@ -71,6 +75,17 @@ class RoomSTT:
                 break
             changed = True
         return changed
+
+    def _final_block(self, turn):
+        cursor = turn["cursor"]
+        window = self.repo.window(turn, block_samples=FINAL_BLOCK)
+        if window.drained or window.next_cursor is not None:
+            return self.repo.commit(turn, window.next_cursor or cursor, (), (), window)[0]
+        if not window.pcm or (window.end - cursor < FINAL_BLOCK and not window.sealed):
+            return False
+        text = self.decoder(window.pcm).strip()
+        words = (Word(cursor, window.end, text),) if text else ()
+        return self.repo.commit(turn, window.end, words, (), window)[0]
 
     def _step_turn(self, turn, queue_depth):
         key, cursor = turn["turn_id"], turn["cursor"]
@@ -126,7 +141,7 @@ class RoomSTT:
         return True
 
 
-def serve(store, endpoint, ca, certificate, decoder):
+def serve(store, endpoint, ca, certificate, decoder, *, final_only=False):
     connections = {}
     retry = {}
     with psycopg.connect(store.dsn, autocommit=True) as lock, store.session():
@@ -149,7 +164,7 @@ def serve(store, endpoint, ca, certificate, decoder):
                         if room not in connections:
                             conn = open_connection(endpoint.hostname, endpoint.port or 5671, room, ca, certificate)
                             try:
-                                connections[room] = RoomSTT(store, room, conn, decoder)
+                                connections[room] = RoomSTT(store, room, conn, decoder, final_only=final_only)
                             except Exception:
                                 conn.close()
                                 raise
@@ -179,17 +194,21 @@ def main():
     endpoint = urlsplit(os.environ["TOWER_AMQPS_URI"])
     if endpoint.scheme != "amqps" or not endpoint.hostname or endpoint.username or endpoint.password:
         raise ValueError("Configure uma origem AMQPS sem credenciais")
-    started = time.perf_counter()
-    decoder = LocalWhisper(os.environ["TOWER_STT_MODEL_PATH"], os.environ.get("TOWER_STT_DEVICE", "cuda"))
-    initialized = time.perf_counter()
-    decoder.warmup()
-    LOGGER.info("stt_warmup load_ms=%.1f warm_ms=%.1f", (initialized - started) * 1000,
-                (time.perf_counter() - initialized) * 1000)
+    device = os.environ.get("TOWER_STT_DEVICE", "cuda")
+    qwen = os.environ.get("TOWER_ASR_MODEL_PATH")
     certificate = (Path(os.environ["TOWER_STT_CERT"]), Path(os.environ["TOWER_STT_KEY"]))
     ready_file = os.environ.get("TOWER_STT_READY_FILE")
-    if ready_file:
-        Path(ready_file).touch(exist_ok=False)
-    serve(Store(os.environ["TOWER_DATABASE_URL"]), endpoint, Path(os.environ["TOWER_AMQP_CA"]), certificate, decoder)
+    started = time.perf_counter()
+    runtime = (closing(QwenASR(os.environ["TOWER_ASR_PYTHON"], qwen, device)) if qwen
+               else nullcontext(LocalWhisper(os.environ["TOWER_STT_MODEL_PATH"], device)))
+    with runtime as decoder:
+        decoder.warmup()
+        LOGGER.info("stt_ready engine=%s elapsed_ms=%.1f", "qwen3-asr" if qwen else "whisper",
+                    (time.perf_counter() - started) * 1000)
+        if ready_file:
+            Path(ready_file).touch(exist_ok=False)
+        serve(Store(os.environ["TOWER_DATABASE_URL"]), endpoint, Path(os.environ["TOWER_AMQP_CA"]), certificate,
+              decoder, final_only=bool(qwen))
 
 
 if __name__ == "__main__":

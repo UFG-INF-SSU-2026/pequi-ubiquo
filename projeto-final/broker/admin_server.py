@@ -134,6 +134,8 @@ def main():
     address = (os.environ.get("TOWER_BROKER_ADMIN_BIND", "127.0.0.1"),
                int(os.environ.get("TOWER_BROKER_ADMIN_PORT", "8444")))
     with AdminServer(address, tls, os.environ["TOWER_PROCESSING_CERT_SHA256"].lower(), RabbitAdmin()) as server:
+        print(f"Broker pronto. AMQPS em {address[0]}:{os.environ.get('TOWER_AMQPS_PORT', '5671')}. "
+              f"Administração mTLS na porta {server.server_port}.", flush=True)
         server.serve_forever()
 
 

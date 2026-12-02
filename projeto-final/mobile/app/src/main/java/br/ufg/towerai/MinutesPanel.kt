@@ -17,11 +17,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun MinutesPanel(status: MinutesStatus, coordinator: Boolean, send: (String) -> Unit) {
+internal fun MinutesPanel(status: MinutesStatus, coordinator: Boolean, multichannel: Boolean = false,
+                          send: (String) -> Unit) {
     var approval by remember(status.version) { mutableStateOf(false) }
     when (status.stage) {
-        "DRAINING" -> Text(if (status.reason == "DRAIN_WAIT") "Ainda aguardando a parada dos microfones e os textos finais."
-            else "Consolidando os turnos.")
+        "DRAINING" -> Text(when {
+            multichannel -> "Recebendo os últimos blocos dos microfones."
+            status.reason == "DRAIN_WAIT" -> "Ainda aguardando a parada dos microfones e os textos finais."
+            else -> "Consolidando os turnos."
+        })
         "BUILDING" -> Text("Gerando a ata no computador de processamento.")
         "READY" -> Text(if (status.complete == true) "Ata pronta no computador de processamento."
             else "Ata parcial pronta no computador de processamento.")
@@ -29,6 +33,7 @@ internal fun MinutesPanel(status: MinutesStatus, coordinator: Boolean, send: (St
             Text(when (status.reason) {
                 "EVIDENCE_REJECTED" -> "A ata gerada divergiu das evidências da transcrição."
                 "MODEL_ERROR" -> "O modelo local não retornou uma ata válida."
+                "ACOUSTIC_ERROR" -> "O processamento local dos áudios falhou."
                 else -> "O PDF não pôde ser gerado."
             }, color = MaterialTheme.colorScheme.error)
             TextButton(onClick = { send("RETRY_MINUTES") }) { Text("Tentar gerar novamente") }

@@ -2,7 +2,7 @@
 
 APK nativo em Kotlin e Jetpack Compose para Android 10 ou superior, com ID `br.ufg.towerai.finalapp`. O fluxo v3 começa com **Criar** e **Conectar**, sem cadastro nominal. Uma chave P-256 no Android Keystore identifica tecnicamente o aparelho. A ciência de captação é registrada na primeira utilização aplicável e a permissão de microfone é solicitada nos fluxos de criação e ingresso.
 
-Os botões **Criar** e **Conectar** ficam centralizados. Em reunião, a animação reage ao nível de áudio do próprio aparelho, e a tela indica se ele foi selecionado como microfone principal. O processamento autoriza o envio de PCM por um aparelho de cada vez. Os sensores passivos enviam somente as medições locais. [Arquitetura v3](../docs/rede-sensores-v3.md)
+Na Beta 1.0, a tela indica se o microfone local está captando. Os aparelhos habilitados enviam PCM simultaneamente e a transcrição é gerada após o encerramento. [Captura multicanal](../docs/transcricao-multicanal.md) · [Arquitetura da Beta](../docs/rede-sensores-v3.md)
 
 Trilha inicial [perfil Android](../docs/tickets/TF-04-perfil-android.md), [ingresso integrado](../docs/tickets/TF-05-ingresso-certificado.md), [controles e microfone](../docs/tickets/TF-07-controles-android.md), [captura e transporte](../docs/tickets/TF-08-audio-duravel.md).
 
@@ -29,7 +29,7 @@ Conceda a permissão de microfone ao preparar o ingresso. O serviço Android se 
 
 O serviço conclui a parada da captura antes de confirmar a revogação. Tela bloqueada, perda de permissão, desconexão e expiração do lease invalidam a captura. O retorno usa sincronização da sala e uma nova concessão. [Controle da sala](../docs/tickets/TF-06-controle-de-turno.md) · [Controles Android](../docs/tickets/TF-07-controles-android.md)
 
-O APK publica PCM mono de 16 kHz e 16 bits em frames de 500 ms e sela o trecho final antes de reportar a última sequência produzida. Conserva até 32 frames pendentes em memória enquanto o app mantém a sala aberta. O recibo de admissão do PostgreSQL libera o frame do buffer. Após reconectar, o APK solicita o estado e retransmite os intervalos autorizados pelo corte, com a identidade da sessão de captura original. A telemetria passiva segue no TF-11. [Áudio durável](../docs/tickets/TF-08-audio-duravel.md)
+O APK publica PCM mono de 16 kHz e 16 bits em blocos anunciados pela sala, de 6 s por padrão. O fluxo conserva em memória os blocos pendentes e envia o marcador final no encerramento da captura. O recibo de admissão durável libera o bloco do buffer. Após reconectar, o APK sincroniza a sala e retransmite blocos pendentes enquanto o período ainda aceita áudio. [Áudio durável](../docs/tickets/TF-08-audio-duravel.md) · [Contrato do PCM multicanal](../docs/contratos-rede-sensores/audio-frame-multicanal-v4.json)
 
 Após **Finalizar a reunião**, o APK acompanha o dreno e a geração da ata. Se houver perda irrecuperável, o criador revisa os intervalos na tela e pode confirmar uma ata parcial. Se a geração falhar, ele pode iniciar nova tentativa. Quando a ata está pronta, o APK informa a conclusão. O catálogo web oferece visualização e download do PDF. [Dreno e ata](../docs/tickets/TF-12-dreno-e-ata.md)
 
