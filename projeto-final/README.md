@@ -2,6 +2,8 @@
 
 A Beta 1.0.1 adota como arquitetura definitiva a rede de sensores acústicos com captura simultânea e transcrição no encerramento. O [Acervo](docs/ACERVO.md) reúne a arquitetura, o histórico do DEARS v2.3 e as evidências de teste.
 
+[Apresentação final](docs/apresentacao.pdf) · [Roteiro de 15 minutos](docs/roteiro-apresentacao.pdf) · [Guia rápido para a equipe](docs/guia-rapido-tower-ai.pdf) · [Artigo técnico](docs/artigo.pdf)
+
 | Diretório | Responsabilidade |
 | --- | --- |
 | mobile/ | APK Android para criação, ingresso, sensoriamento acústico e controles da reunião. |

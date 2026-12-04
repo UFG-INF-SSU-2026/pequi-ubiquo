@@ -11,8 +11,7 @@
 
 \setPrimaryColor{UFGBlue}
 \setLogos{lib/logos/INF-compact-white.png}{lib/logos/INF-compact-white.png}
-\setbeamertemplate{note page}[plain]
-\setbeameroption{hide notes}
+\setbeamertemplate{footline}{}
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 \tikzset{
   component/.style={draw=UFGBlue!85!black,fill=Ocean!23,text=DarkGray,
@@ -22,22 +21,71 @@
   flow/.style={-{Stealth[length=2mm]},draw=UFGBlue!85!black,thick},
   route/.style={font=\scriptsize,text=DarkGray,align=center,inner sep=1pt,fill=white}
 }
+\newcommand{\rows}[1]{%
+  \renewcommand{\arraystretch}{1.45}%
+  \begin{tabularx}{\textwidth}{@{}>{\bfseries\raggedright\arraybackslash}p{0.27\textwidth}Y@{}}
+    \toprule
+    #1
+    \bottomrule
+  \end{tabularx}%
+}
+\newcommand{\takeaway}[2]{%
+  \par\vspace{0.85em}%
+  \colorbox{UFGBlue!7}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+    \small\textcolor{INFBlue}{\textbf{#1}}\par #2}}%
+}
 
 \title[Tower AI]{Tower AI}
 \subtitle{Captação multicanal e geração local de atas}
 \author[Pequi Ubíquo]{Thiago Nascente \and Samuel Machado \and Moisés Protázio \and Vinícius Benevides}
 \institute[INF/UFG]{Instituto de Informática da UFG\\Software para Sistemas Ubíquos (INF0483)}
 \date{Projeto final \enspace\textperiodcentered\enspace Beta v1.0.1}
+\hypersetup{pdftitle={Tower AI - Captação multicanal e geração local de atas}}
 
 \begin{document}
-\frame[noframenumbering]{\titlepage}
-\note{0:20. Apresente a equipe e a ideia central. Celulares gravam
-simultaneamente e a ata é produzida localmente após o encerramento.}
+\begin{frame}[c]
+  \centering
+  {\Huge\bfseries Tower AI\par}
+  \vspace{0.45em}
+  {\large Captação multicanal e geração local de atas\par}
+  \vspace{0.9em}
+  {\small\bfseries Pequi Ubíquo\par}
+  {\small Thiago Nascente, Samuel Machado, Moisés Protázio e Vinícius Benevides\par}
+  \vspace{0.65em}
+  {\small Software para Sistemas Ubíquos (INF0483) \enspace\textperiodcentered\enspace INF/UFG\par}
+  {\small Projeto final \enspace\textperiodcentered\enspace Beta v1.0.1\par}
+\end{frame}
+\setbeamertemplate{footline}{%
+  \raisebox{7pt}[0pt][0pt]{%
+    \makebox[\paperwidth]{\hfill\makebox[30pt]{\bfseries\scriptsize\insertframenumber/\inserttotalframenumber}}}}
+
+\setLayout{vertical}
+\begin{frame}{Problema e proposta}
+  \large
+  Em uma reunião presencial, participantes em posições diferentes podem falar ao mesmo tempo. Depois, é difícil recuperar o que foi decidido e em que momento.
+  \medskip
+  \begin{itemize}
+    \item Celulares da sala funcionam como microfones distribuídos.
+    \item Um computador processa o áudio após o encerramento.
+    \item A ata apresenta decisões, encaminhamentos e trechos da transcrição.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Evolução do projeto}
+  \rows{
+    Marco 1 & Modelagem da sala conectada e do papel dos sensores. \\
+    Marco 2 & Eventos, sequências, confirmações e reenvios. \\
+    Marco 3 & Broker local, credenciais e canal protegido. \\
+    Marco 4 & APK, áudio e webcam, IA local, persistência e PDF. \\
+    Projeto final & Múltiplos celulares capturam em paralelo. A ata reúne os canais depois do encerramento. \\
+  }
+  \takeaway{Feedback incorporado}{A captação em cada aparelho e a contribuição dos canais à ata tornam visível a coordenação entre dispositivos.}
+\end{frame}
 
 \setLayout{horizontal}
 \begin{frame}{Arquitetura da sala}
   \centering
-  \vspace{0.4em}
+  \vspace{0.5em}
   \begin{tikzpicture}[x=1cm,y=1cm]
     \node[endpoint,text width=22mm] (phones) at (-4.2,0) {\textbf{Android}\\Captação};
     \node[component,text width=23mm] (broker) at (0,0) {\textbf{Broker}\\RabbitMQ};
@@ -52,34 +100,52 @@ simultaneamente e a ata é produzida localmente após o encerramento.}
     \draw[flow] (proc.south west) -- node[route,above,sloped] {PDF} (pdf.north east);
   \end{tikzpicture}
   \par\medskip
-  \small O Processamento gera o \texttt{config-broker.zip} e provisiona salas e permissões por HTTPS com mTLS.
+  \small Os celulares e os dois computadores se comunicam pela rede local (LAN).
 \end{frame}
-\note{0:50. Aponte os celulares, o Broker e o Processamento. O APK
-usa HTTPS para ingressar e AMQPS para enviar áudio. O ZIP leva ao Broker
-a identidade da instalação e a autorização administrativa.}
 
 \setLayout{vertical}
-\begin{frame}{Captura e entrega dos blocos}
-  \begin{enumerate}
-    \item O criador inicia, pausa, retoma e encerra pelo APK.
-    \item Cada celular envia seu canal PCM de 16~kHz em blocos de 6~s por padrão.
-    \item O APK libera seu bloco após a confirmação de publicação do RabbitMQ.
-    \item O Processamento confirma ao Broker depois do commit no PostgreSQL e deduplica reenvios.
-  \end{enumerate}
-  \begin{block}{Relógios e lacunas}
-    Timestamps e sequências ajudam a alinhar os canais e localizar lacunas.
-  \end{block}
+\begin{frame}{Ingresso e controle da reunião}
+  \rows{
+    Criar & O aparelho responsável usa um código de pareamento e registra a ciência de captação. \\
+    Conectar & Os outros aparelhos ingressam com o código da sala e concedem acesso ao microfone. \\
+    Controlar & O criador inicia, pausa, retoma e encerra. O temporizador, quando configurado, conta apenas o tempo ativo. \\
+  }
+  \takeaway{Mudança de contexto}{Na pausa, a sala suspende a captura. Na retomada, abre um novo período de áudio.}
 \end{frame}
-\note{0:45. Explique as duas confirmações. A confirmação ao celular
-vem do Broker. A confirmação ao Broker vem do Processamento após a gravação.
-A fila do celular é volátil e a reconexão depende do período de captação.}
+
+\begin{frame}{Captação e sincronização}
+  \begin{itemize}
+    \item Cada Android autorizado capta seu próprio canal, em PCM mono de 16 kHz.
+    \item Os blocos têm 6 segundos por padrão e carregam identidade do fluxo, sequência e tempos de captura.
+    \item O Processamento remonta os canais em uma linha do tempo, estima a deriva dos relógios e identifica lacunas.
+  \end{itemize}
+  \takeaway{Exemplo}{Se chegam os blocos 8 e 10 de um fluxo, a sequência permite localizar a ausência do bloco 9.}
+\end{frame}
+
+\begin{frame}{Entrega e persistência do áudio}
+  \rows{
+    Android $\to$ Broker & O RabbitMQ confirma a publicação. O APK pode liberar o bloco da fila em memória. \\
+    Broker $\to$ Processamento & O Processamento grava no PostgreSQL e só então envia o ACK de consumo. \\
+    Reentrega & A chave do bloco identifica duplicatas por sala, período, aparelho, fluxo e sequência. \\
+  }
+  \takeaway{Limite da recuperação}{A reconexão pode reenviar blocos ainda em memória. O fechamento do APK ou uma queda prolongada pode deixar lacunas.}
+\end{frame}
+
+\begin{frame}{Identidade e proteção na LAN}
+  \rows{
+    Ingresso & HTTPS com uma autoridade certificadora (CA) da instalação. Os celulares recebem o certificado público da CA. \\
+    Mensageria & AMQPS com TLS mútuo (mTLS). Certificados e permissões restringem o acesso por sala e aparelho. \\
+    Catálogo & A consulta dos PDFs usa HTTP sem login na LAN. A implantação pressupõe uma rede de confiança. \\
+  }
+  \takeaway{Identidade técnica}{O certificado autentica o aparelho. Os rótulos de falante são estimados a partir do áudio.}
+\end{frame}
 
 \setLayout{horizontal}
 \begin{frame}{Inferência após o encerramento}
   \centering
-  \vspace{1.35em}
-  \begin{tikzpicture}[node distance=4.5mm]
-    \node[stage] (drain) {\textbf{Dreno}\\12 segundos};
+  \vspace{1em}
+  \begin{tikzpicture}[node distance=4mm]
+    \node[stage] (drain) {\textbf{Dreno}\\Até 12 s};
     \node[stage,right=of drain] (align) {\textbf{Montagem}\\Alinhar canais};
     \node[stage,right=of align] (gss) {\textbf{Pyannote + GSS}\\Diarizar e separar};
     \node[stage,right=of gss] (whisper) {\textbf{Whisper}\\Transcrever};
@@ -89,71 +155,95 @@ A fila do celular é volátil e a reconexão depende do período de captação.}
     \draw[flow] (gss) -- (whisper);
     \draw[flow] (whisper) -- (qwen);
   \end{tikzpicture}
-
-  \vspace{1.1em}
+  \vspace{0.9em}
   \begin{itemize}
-    \item O GSS precisa de cobertura simultânea de dois canais e GPU NVIDIA compatível.
-    \item O PDF registra o uso de canal único, as lacunas e as evidências da síntese.
+    \item O GPU-GSS tenta separar falas com dois ou mais canais simultâneos e GPU NVIDIA compatível.
+    \item Quando a separação fica indisponível, o sistema usa o melhor canal e registra a limitação.
   \end{itemize}
 \end{frame}
-\note{0:50. Relacione a ordem das etapas. Diarização estima quem falou
-e quando. GSS separa sinais. Whisper gera texto por falante e Qwen sintetiza
-a ata com citações verificadas.}
 
 \setLayout{vertical}
-\begin{frame}{Testes realizados}
-  \small
-  \renewcommand{\arraystretch}{1.18}
-  \begin{tabularx}{\textwidth}{@{}lY@{}}
-    \toprule
-    \textbf{Tipo} & \textbf{O que foi exercitado} \\
-    \midrule
-    Unidade & Relógios, sequência PCM, lacunas, deriva e fallback mono. \\
-    \addlinespace
-    Integração & Ingresso HTTPS, RabbitMQ, PostgreSQL, dreno e publicação do PDF. \\
-    \addlinespace
-    Recuperação & Reentrega, deduplicação e sincronização de credenciais com volume preservado. \\
-    \addlinespace
-    Bancada acústica & Cinco canais sintéticos com falas sobrepostas e modelos locais reais. \\
-    \bottomrule
-  \end{tabularx}
+\begin{frame}{Ata e evidências}
+  \rows{
+    Síntese & O Qwen usa a transcrição consolidada para propor assuntos, decisões e encaminhamentos. \\
+    Evidências & A ata associa itens verificáveis a trechos com rótulo de falante e intervalo de tempo. \\
+    Avisos & Lacunas, trechos de baixa confiança e uso de canal único aparecem no PDF quando detectados. \\
+  }
+  \takeaway{Consulta}{O catálogo da LAN lista as atas publicadas e permite abrir ou baixar o PDF.}
 \end{frame}
-\note{0:45. Diferencie testes de regra, integração e modelos reais.
-Explique que a regressão do PostgreSQL passou no Windows e no código
-extraído do pacote Ubuntu. A referência é Testes e evidências do projeto final.}
+
+\begin{frame}{Engenharia de software no projeto}
+  \rows{
+    Requisitos & O DEARS v2.3 registra necessidades, requisitos e critérios de aceite. \\
+    Contratos & O desenho v3 atualiza as interfaces de ingresso, áudio e estados da sala. \\
+    Implementação & Tickets ligam requisitos a mudanças e testes. A Beta reaproveita o APK, a IA local e a geração do PDF. \\
+    Validação & O acervo registra resultados e pendências por rodada. O TF-15 acompanha o aceite físico. \\
+  }
+\end{frame}
+
+\begin{frame}{Processo ideal de engenharia}
+  \rows{
+    Definir antes & Escrever o cenário, as restrições e um critério de aceite mensurável. Registrar decisões de arquitetura. \\
+    Integrar cedo & Testar um fluxo mínimo com dois celulares e serviços reais. \\
+    Revisar por risco & Exercitar reenvio, perda de canal e retomada. Registrar os resultados. \\
+    Liberar com evidência & Fixar versões e arquivar os resultados do ensaio físico com a WAN desligada. \\
+  }
+  \takeaway{Exemplo de rastreabilidade}{RF08/RF14 (ata) $\to$ TF-12/TF-13 $\to$ TA12/TA13 $\to$ dreno, PDF e consulta.}
+\end{frame}
+
+\begin{frame}{Testes realizados}
+  \rows{
+    Unidade & Sequência PCM, relógios, lacunas, deriva e retorno a canal único. \\
+    Integração & HTTPS, RabbitMQ e PostgreSQL reais, com verificação do dreno e da publicação do PDF. \\
+    Recuperação & Reentrega, deduplicação e troca de credenciais preservando um volume PostgreSQL existente. \\
+    Bancada acústica & Canais sintéticos com sobreposição e execução dos modelos locais reais. \\
+  }
+\end{frame}
 
 \begin{frame}{Resultados e limites da bancada}
   \begin{columns}[T,onlytextwidth]
     \column{0.29\textwidth}
       \stat{5}{canais sintéticos}
     \column{0.29\textwidth}
-      \stat{2}{falantes}
+      \stat{2}{rótulos de falante}
     \column{0.35\textwidth}
       \stat{4}{segmentos sobrepostos}
   \end{columns}
-  \vspace{1.1em}
+  \vspace{0.9em}
   \begin{itemize}
-    \item A bancada publicou uma ata em PDF com os modelos reais.
-    \item O erro cronológico de palavras foi de \textbf{45,95\%} com cinco canais e \textbf{24,32\%} no canal mono de referência.
-    \item O ensaio físico com vários celulares e a WAN desligada segue pendente.
+    \item A amostra gerou uma ata em PDF com os modelos reais.
+    \item O erro cronológico de palavras (WER) foi de \textbf{45,95\%} no multicanal e \textbf{24,32\%} na referência mono.
+    \item A ordem de falas simultâneas afeta essa métrica. Nesta amostra, o WER foi maior no multicanal.
   \end{itemize}
+  \small Ensaio controlado da alpha.6, descrito no artigo técnico.
 \end{frame}
-\note{0:50. Diga que os números vêm de uma amostra controlada. Houve
-segmentos sobrepostos e geração de ata. A ordem cronológica penaliza falas
-intercaladas e o WER medido ficou maior no multicanal.}
 
-\begin{frame}{Demonstração e aceite}
-  \begin{enumerate}
-    \item No celular responsável, use \textbf{Criar}. No segundo, use \textbf{Conectar}.
-    \item Inicie a reunião e mostre a captação nos dois aparelhos.
-    \item Encerre e mostre o estado de finalização. Abra no catálogo uma ata já gerada pela bancada.
-  \end{enumerate}
-  \begin{block}{Aceite de campo}
-    Com dois PCs e quatro celulares, executar o fluxo sem WAN após preparar os modelos.
-  \end{block}
+\begin{frame}{Implantação da Beta}
+  \rows{
+    Instalar & APK Android e componentes Processamento e Broker, com instaladores para Windows e Ubuntu. \\
+    Preparar & Baixar dependências e pesos na primeira configuração. Vincular os PCs com o pacote de configuração. \\
+    Operar & Usar a mesma LAN, importar a CA pública nos celulares e abrir o catálogo no navegador. \\
+  }
+  \takeaway{Demonstração}{A transcrição começa após o encerramento. Uma ata de bancada já publicada permite mostrar o resultado durante a espera.}
 \end{frame}
-\note{0:40. Mostre onde a ata aparece e aponte um trecho com
-rótulo de falante e evidência. Identifique o PDF de bancada como uma
-amostra já produzida. Feche com o ensaio físico ainda pendente.}
+
+\begin{frame}{Demonstração do fluxo}
+  \begin{enumerate}
+    \item \textbf{Criar e conectar.} Mostrar os dois aparelhos na mesma sala.
+    \item \textbf{Iniciar e pausar.} Mostrar a captação nos dois celulares e o efeito da pausa. Retomar e falar em paralelo por um instante.
+    \item \textbf{Mostrar a recuperação.} Acompanhar uma reconexão breve ou mostrar a evidência de reentrega da bancada.
+    \item \textbf{Encerrar.} Acompanhar o estado de finalização no aplicativo.
+    \item \textbf{Consultar.} Abrir uma ata de bancada no catálogo e apontar uma decisão, seu trecho de origem e o intervalo da fala.
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Aceite físico e conclusão}
+  \begin{itemize}
+    \item A Beta entrega captação distribuída, processamento local e ata consultável na LAN.
+    \item O aceite integrado segue pendente com dois PCs, quatro celulares e a WAN desligada depois da preparação.
+    \item A rodada de campo deve registrar lacunas, recuperação após falha e tempo entre encerramento e publicação.
+  \end{itemize}
+  \takeaway{Reprodução}{Os procedimentos de instalação, testes e avaliação estão no guia da Beta, no acervo e no artigo técnico.}
+\end{frame}
 
 \end{document}

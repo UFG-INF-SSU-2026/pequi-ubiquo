@@ -356,6 +356,12 @@ A Beta 1.0.1 inclui a recuperação automática de credenciais do PostgreSQL no 
 
 Os logs ficam em `dados/ensaios/v1.0.1-windows-regressao.log` e `dados/ensaios/v1.0.1-ubuntu-regressao.log`. A distribuição inclui o APK, os quatro instaladores, o guia e o manifesto SHA-256. O APK usa o código 8 e a identidade de assinatura da Beta 1.0. A verificação Q0 foi executada sobre o acervo atualizado.
 
+### Materiais para a apresentação final · 04/12/2026
+
+Revisão documental sobre `18ca6d2`, vinculada ao TF-15 e aos cenários vigentes de ingresso, transporte, ata e operação na LAN. A apresentação passou de sete para 17 slides. O roteiro de oito páginas reserva 15 minutos, com 2 min 40 s para a demonstração. O guia de duas páginas cobre o uso, os mecanismos e uma proposta de processo de engenharia. Os materiais usam a Beta v1.0.1 e citam o ensaio acústico controlado da alpha.6. [Slides](apresentacao.pdf) · [Roteiro](roteiro-apresentacao.pdf) · [Guia](guia-rapido-tower-ai.pdf) · [Contrato multicanal](transcricao-multicanal.md)
+
+O Codex auxiliou na redação, na organização dos tempos e na diagramação. No Windows, os slides foram compilados com Tectonic e tema UFGTeX. Os PDFs foram renderizados com `pdftoppm`, conferidos visualmente e verificados por extração de texto e contagem de páginas. O Q0 foi executado com `python -B projeto-final/docs/verificar_acervo.py` no início e ao final. O aceite físico integrado segue pendente no TF-15.
+
 ## Cenários de aceite do projeto final
 
 Esta seção mantém os cenários da versão 2.3. Para as salas atuais, use a matriz de rastreabilidade e os cenários da [rede de sensores v3](rede-sensores-v3.md).
