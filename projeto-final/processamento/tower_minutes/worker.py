@@ -18,6 +18,7 @@ from tower_multichannel.storage import apply_transcript, load_or_process
 from .finalize import BUILD_ROUTE, RESULT_EXCHANGE
 from .model import EvidenceError, LocalMinutes, ModelError, build_document
 from .pdf import render_pdf
+from .runtime import ManagedMinutes
 from .storage import Minutes, artifact_root
 
 
@@ -95,8 +96,12 @@ class RoomMinutes:
                 return "FAILED"
             references = [item for item in snapshot["segments"] if not item["low_confidence"]]
         try:
-            model = partial(self.model, multichannel=True) if multichannel and isinstance(self.model, LocalMinutes) else self.model
-            document = build_document(references, model, snapshot["metadata"]["losses"], multichannel=multichannel)
+            losses = snapshot["metadata"]["losses"]
+            if isinstance(self.model, ManagedMinutes):
+                document = self.model.build(references, losses, multichannel=multichannel)
+            else:
+                model = partial(self.model, multichannel=True) if multichannel and isinstance(self.model, LocalMinutes) else self.model
+                document = build_document(references, model, losses, multichannel=multichannel)
         except EvidenceError:
             self.repository.finish(data, code="EVIDENCE_REJECTED")
             return "FAILED"
@@ -191,13 +196,20 @@ def _close(connection):
 
 
 def main():
+    logging.basicConfig()
+    logging.getLogger("tower_multichannel.pipeline").setLevel(logging.INFO)
+    logging.getLogger("tower_minutes.runtime").setLevel(logging.INFO)
     endpoint = urlsplit(os.environ["TOWER_AMQPS_URI"])
     if endpoint.scheme != "amqps" or not endpoint.hostname or endpoint.username or endpoint.password:
         raise ValueError("Configure uma origem AMQPS sem credenciais")
     files = (Path(os.environ["TOWER_MINUTES_CERT"]), Path(os.environ["TOWER_MINUTES_KEY"]))
     root = artifact_root()
-    serve(Minutes(Store(os.environ["TOWER_DATABASE_URL"]), root), endpoint, Path(os.environ["TOWER_AMQP_CA"]),
-          files, LocalMinutes(os.environ.get("TOWER_MINUTES_MODEL_URL", "http://127.0.0.1:8080")))
+    if checkpoint := os.environ.get("TOWER_MINUTES_GGUF"):
+        model = ManagedMinutes(checkpoint, os.environ["TOWER_MINUTES_CPU_SERVER"],
+                               os.environ.get("TOWER_MINUTES_GPU_SERVER"))
+    else:
+        model = LocalMinutes(os.environ.get("TOWER_MINUTES_MODEL_URL", "http://127.0.0.1:8080"))
+    serve(Minutes(Store(os.environ["TOWER_DATABASE_URL"]), root), endpoint, Path(os.environ["TOWER_AMQP_CA"]), files, model)
 
 
 if __name__ == "__main__":

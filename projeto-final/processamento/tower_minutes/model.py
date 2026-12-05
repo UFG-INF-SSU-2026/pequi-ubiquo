@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import unicodedata
 from urllib import request
@@ -29,6 +30,8 @@ def _schema(sections):
 SCHEMA = _schema(SECTIONS)
 MULTICHANNEL_SCHEMA = _schema(SECTIONS + EXTRA_SECTIONS)
 BATCH_CHARS = 4200
+# O Qwen roda em CPU e só envia a resposta JSON ao concluir o lote.
+QWEN_RESPONSE_TIMEOUT = 600
 
 
 class EvidenceError(ValueError):
@@ -210,8 +213,11 @@ class LocalMinutes:
         }
         try:
             req = request.Request(self.url, json.dumps(query).encode(), {"Content-Type": "application/json"})
-            with self.http.open(req, timeout=120) as response:
+            with self.http.open(req, timeout=QWEN_RESPONSE_TIMEOUT) as response:
                 data = json.loads(response.read(262144))
             return json.loads(data["choices"][0]["message"]["content"])
+        except TimeoutError as exc:
+            logging.warning("O Qwen excedeu o prazo de %s s para um lote da ata", QWEN_RESPONSE_TIMEOUT)
+            raise ModelError("O modelo local excedeu o prazo de resposta") from exc
         except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             raise ModelError("Resposta do modelo local ausente ou inválida") from exc

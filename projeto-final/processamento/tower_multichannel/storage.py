@@ -54,7 +54,6 @@ def is_complete(result):
 
 def apply_transcript(snapshot, result):
     snapshot["complete"] = is_complete(result)
-    snapshot["metadata"]["acoustic_warnings"] = result["warnings"]
     snapshot["metadata"]["net_audio_ms"] = result.get("net_audio_ms", 0)
     snapshot["segments"] = [
         {**item, "evidence": f"E{index:04d}", "turn": item["speaker_id"], "speaker": item["speaker_id"]}

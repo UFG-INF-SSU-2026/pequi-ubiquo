@@ -116,10 +116,11 @@ exec "$runtime/bin/python" -B "$app/alpha.py" "$@"
     metadata.mkdir()
     docker = "docker.io | docker-ce | docker-desktop, docker-compose-v2 | docker-compose-plugin | docker-desktop"
     libraries = "libgomp1, " if component == "processamento" else ""
+    gpu_loader = "Recommends: libvulkan1\n" if component == "processamento" else ""
     (metadata / "control").write_text(
         f"Package: tower-ai-{component}\nVersion: {VERSION.replace('-', '~', 1)}\nArchitecture: amd64\n"
         f"Maintainer: Tower AI\nSection: utils\nPriority: optional\n"
-        f"Depends: ca-certificates, {libraries}{docker}\n"
+        f"Depends: ca-certificates, {libraries}{docker}\n{gpu_loader}"
         f"Description: Tower AI {display}\n Aplicacao de terminal para a sala local do Tower AI.\n",
         encoding="ascii",
     )

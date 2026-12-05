@@ -23,7 +23,7 @@
 \author{Thiago Nascente\inst{1}, Samuel Machado\inst{1}, Moisés Protázio\inst{1}, Vinícius Benevides\inst{1}}
 \address{Instituto de Informática -- Universidade Federal de Goiás (UFG)\\
 Engenharia de Software -- Software para Sistemas Ubíquos (INF0483)\\
-Equipe Pequi Ubíquo -- Projeto final, Beta v1.0.1 -- Dezembro de 2026}
+Equipe Pequi Ubíquo -- Projeto final, Beta v1.0.2 -- Dezembro de 2026}
 
 \begin{document}
 \maketitle
@@ -81,7 +81,7 @@ sobre coordenação entre aparelhos e observabilidade do funcionamento. O
 DEARS v2.3 registra a formulação anterior, os identificadores dos requisitos
 e o plano de aceite da época \cite{dears}.
 
-A Beta \texttt{v1.0.1} fixa como arquitetura principal o ingresso v3,
+A Beta \texttt{v1.0.2} usa o ingresso v3,
 a captação multicanal simultânea e a geração da ata após o encerramento
 \cite{release,arquitetura}. A distinção operacional entre aparelho criador
 e participantes define quem controla a reunião. O processamento por
@@ -284,8 +284,9 @@ a fala que ficou sem sinal isolado. O aviso de fallback distingue um
 do GSS. O PDF alerta sobre a possibilidade de perda de fala simultânea
 quando a diarização detectou sobreposição nos trechos afetados.
 
-O Faster-Whisper executa o Whisper large-v3-turbo por falante, em CPU por
-padrão na abertura multicanal \cite{whisper}. A configuração inicial usa
+O Faster-Whisper executa o Whisper large-v3-turbo por falante. A abertura
+multicanal prioriza CUDA em GPU NVIDIA compatível e usa CPU quando a
+aceleração fica indisponível \cite{whisper}. A configuração inicial usa
 janelas de 24 segundos com 6 segundos de sobreposição. O transcritor
 mantém o contexto recente de cada falante, concilia palavras nas
 fronteiras e preserva os tempos relativos à reunião. A consolidação
@@ -297,8 +298,11 @@ já gravada.
 
 \subsection{Síntese, publicação e retenção}
 
-O Qwen2.5-7B-Instruct executa em CPU via \texttt{llama.cpp}, com a API
-em loopback \cite{qwen}. Seu insumo são segmentos textuais selecionados
+Depois que o subprocesso do Whisper encerra e a transcrição é persistida,
+o worker inicia o Qwen2.5-7B-Instruct via \texttt{llama.cpp}, com a API
+em loopback \cite{qwen}. O Qwen usa Vulkan quando disponível e recorre à
+CPU se a aceleração falhar. O processo permanece ativo durante os lotes
+da mesma ata e é encerrado ao fim da síntese. Seu insumo são segmentos textuais selecionados
 por confiança, acompanhados de identificadores de evidência. O sistema
 pede citações literais para resumo, assuntos, propostas, decisões,
 encaminhamentos, pendências e conclusões, conforme o conteúdo disponível.
@@ -324,7 +328,7 @@ operacional correspondente \cite{multicanal,evidencias}.
 
 \section{Implantação e reprodução}
 
-A release \texttt{v1.0.1} registra o APK Android, os instaladores de
+A release \texttt{v1.0.2} registra o APK Android, os instaladores de
 Processamento e Broker para Windows x64 e os dois pacotes Ubuntu x64.
 O guia e o manifesto SHA-256 acompanham a distribuição \cite{release}.
 Os instaladores preparam as dependências locais e as imagens do Docker.
@@ -342,7 +346,7 @@ parear}, em outro terminal. No Windows, os executáveis de terminal têm
 a extensão \texttt{.cmd}. O guia publicado registra as portas e a
 configuração de firewall, além do modo Sala local \cite{instalacao}.
 
-A Beta 1.0.1 recupera a autenticação no banco quando uma configuração
+Desde a Beta 1.0.1, o Processamento recupera a autenticação no banco quando uma configuração
 nova reutiliza um volume PostgreSQL da própria instalação. Ao receber
 uma recusa de senha, o inicializador confere a porta publicada pelo
 Compose, sincroniza a credencial pelo socket local do contêiner e valida
@@ -552,7 +556,7 @@ de campo que ainda deve ser executado.
 
 \section{Conclusão e limites}
 
-A arquitetura implementada na Beta \texttt{v1.0.1} integra ingresso
+A arquitetura implementada na Beta \texttt{v1.0.2} integra ingresso
 técnico dos aparelhos, captura simultânea em LAN e uma ata gerada a
 partir de transcrição por falante após o encerramento. A bancada
 validou esse encadeamento com serviços reais e áudio sintético e

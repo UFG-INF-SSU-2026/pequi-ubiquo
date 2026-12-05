@@ -1,6 +1,6 @@
 # Roteiro de apresentação
 
-**Tower AI · Pequi Ubíquo · Beta v1.0.1**
+**Tower AI · Pequi Ubíquo · Beta v1.0.2**
 
 **Duração planejada de 15 minutos**, incluindo 2 min 40 s de demonstração. A orientação da disciplina prevê de 10 a 15 minutos e participação de todos os integrantes.
 
@@ -17,7 +17,7 @@ Cada integrante inclui uma frase sobre uma contribuição que possa explicar e d
 
 ## Preparação da demonstração
 
-- Confiram o APK v1.0.1, o microfone dos dois celulares, a rede local, os modelos baixados, o Processamento e o Broker já vinculados.
+- Confiram o APK v1.0.2, o microfone dos dois celulares, a rede local, os modelos baixados, o Processamento e o Broker já vinculados.
 - Deixem o certificado público **ca.crt** nos aparelhos, o endereço HTTPS à mão e um código de pareamento recente. O código de pareamento vale cinco minutos. O código da sala é exibido após a criação.
 - Deixem o catálogo, uma **ata já publicada** e o resultado do teste de reentrega à mão. Escolham com antecedência um item com evidência textual e um intervalo de fala. Identifiquem o PDF como material de bancada.
 - Combinem duas falas de teste e um instante de sobreposição. Uma fala pode propor a revisão do APK e a outra indicar um prazo. Usem conteúdo fictício e avisem sobre a captação.
@@ -35,7 +35,7 @@ Os números deste roteiro correspondem às páginas do PDF de apresentação, in
 
 **Mostre** a capa e apresente a equipe.
 
-“Somos a equipe Pequi Ubíquo. O Tower AI registra reuniões presenciais com os próprios celulares da sala. Na Beta 1.0.1, os aparelhos captam ao mesmo tempo e um computador da rede local transforma o material em uma ata consultável depois do encerramento.”
+“Somos a equipe Pequi Ubíquo. O Tower AI registra reuniões presenciais com os próprios celulares da sala. Na Beta 1.0.2, os aparelhos captam ao mesmo tempo e um computador da rede local transforma o material em uma ata consultável depois do encerramento.”
 
 ### 2. Problema e proposta · 0:45
 
@@ -97,7 +97,7 @@ Os números deste roteiro correspondem às páginas do PDF de apresentação, in
 
 **Mostre** as etapas da esquerda para a direita.
 
-“Ao encerrar, aguardamos até doze segundos pelos blocos finais. O Processamento alinha o áudio recebido. O Pyannote estima quem falou e em que intervalos, atribuindo rótulos como ‘falante zero’. Com cobertura simultânea e GPU compatível, o GSS tenta separar sinais sobrepostos. O Whisper converte os trechos em texto e o Qwen usa a transcrição consolidada para redigir a ata. Quando a separação fica indisponível, usamos o melhor canal e registramos a limitação.”
+“Ao encerrar, aguardamos até doze segundos pelo áudio final. O Pyannote estima quem falou e o GSS tenta separar falas simultâneas. Com GPU compatível, as etapas se revezam. O Whisper transcreve e libera a memória da GPU. O sistema salva o texto e só então carrega o Qwen para redigir a ata. Sem aceleração, Whisper e Qwen usam CPU. Se a separação falhar, usamos o melhor canal e registramos essa limitação.”
 
 **Passagem** Pessoa 3 assume no slide 10.
 
@@ -147,7 +147,7 @@ Os números deste roteiro correspondem às páginas do PDF de apresentação, in
 
 **Passagem** Pessoa 4 assume e deixa os dois aparelhos preparados.
 
-“O APK e os instaladores são da Beta 1.0.1. Os computadores recebem os serviços e o vínculo gerado no Processamento. Na preparação inicial, baixamos dependências, imagens e modelos. Para operar, os celulares e os serviços usam a mesma LAN. A geração pode levar minutos, principalmente em CPU. Vamos mostrar a captura ao vivo e consultar uma ata de bancada já publicada enquanto o processamento desta sessão segue.”
+“O APK e os instaladores são da Beta 1.0.2. Os computadores recebem os serviços e o vínculo gerado no Processamento. Na preparação inicial, baixamos dependências, imagens e modelos. Para operar, os celulares e os serviços usam a mesma LAN. A geração pode levar minutos, principalmente em CPU. Vamos mostrar a captura ao vivo e consultar uma ata de bancada já publicada enquanto o processamento desta sessão segue.”
 
 <!-- pagebreak -->
 
@@ -189,7 +189,7 @@ A reconstrução pode usar os blocos de toda a reunião e combinar observações
 
 **Sem GPU ainda sai ata?**
 
-Sim, com o canal disponível de melhor qualidade quando a separação estiver indisponível. O PDF avisa sobre o uso de canal único e pode indicar perda de fala sobreposta.
+Sim. Whisper e Qwen rodam em CPU. Se a separação estiver indisponível, usamos o melhor canal. O PDF avisa sobre o uso de canal único e pode indicar perda de fala sobreposta.
 
 **O rótulo de falante é o nome da pessoa?**
 

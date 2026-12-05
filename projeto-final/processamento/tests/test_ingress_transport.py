@@ -310,9 +310,10 @@ class IngressTransportTests(PostgresFixture):
                     thread.join(timeout=5)
             pdf = PdfReader(destination)
             extracted = " ".join(" ".join(page.extract_text().split()) for page in pdf.pages)
-            for expected in ("Registro completo", "Decidimos publicar o manual", "Ana Costa", "sexta-feira", "E0002"):
+            for expected in ("Versão beta", "intervalos sem áudio ou trechos inaudíveis",
+                             "Decidimos publicar o manual", "Ana Costa", "sexta-feira", "E0002"):
                 self.assertIn(expected, extracted)
-            self.assertIn("A síntese omitiu conteúdo", extracted)
+            self.assertNotIn("A síntese omitiu conteúdo", extracted)
             self.assertNotIn("Contratar outro fornecedor", extracted)
             self.assertEqual(list(pdf.attachments), [])
             for client, connection in clients:
@@ -383,11 +384,13 @@ class IngressTransportTests(PostgresFixture):
             record = next(row for row in repository.available() if row["room_id"] == room_id)
             self.assertFalse(record["complete"])
             self.assertEqual(record["metadata"]["partial_authorization"]["device_id"], room["device_id"])
+            self.assertTrue(any(loss.get("first_seq") == loss.get("last_seq") == 1
+                                for loss in record["metadata"]["losses"]))
             destination = folder / "ata-parcial.pdf"
             repository.save(record["snapshot_id"], 1, destination)
-            text = " ".join(page.extract_text() for page in PdfReader(destination).pages)
-            self.assertIn("registro incompleto", text)
-            self.assertIn("frames 1 a 1 ausentes", text)
+            text = " ".join(" ".join(page.extract_text().split()) for page in PdfReader(destination).pages)
+            self.assertIn("Versão beta O registro pode estar incompleto, com intervalos sem áudio ou trechos inaudíveis.", text)
+            self.assertNotIn("frames 1 a 1 ausentes", text)
             output = os.environ.get("TOWER_MINUTES_SAMPLE_DIR")
             if output:
                 repository.save(record["snapshot_id"], 1, Path(output).resolve() / "ta12-ata-parcial.pdf")
@@ -1134,7 +1137,7 @@ class IngressTransportTests(PostgresFixture):
         self.exercise_multichannel_capture()
 
     @unittest.skipUnless(os.environ.get("TOWER_MULTICHANNEL_TEST_CORPUS")
-                         and os.environ.get("TOWER_MINUTES_TEST_URL"),
+                         and (os.environ.get("TOWER_MINUTES_TEST_URL") or os.environ.get("TOWER_MINUTES_GGUF")),
                          "TA14 multicanal requer o corpus local e os modelos reais")
     def test_multichannel_real_models_publish_the_minutes_pdf(self):
         self.exercise_multichannel_capture(Path(os.environ["TOWER_MULTICHANNEL_TEST_CORPUS"]))
@@ -1144,6 +1147,7 @@ class IngressTransportTests(PostgresFixture):
         from pika.data import LongLong
         from pypdf import PdfReader
         from tower_minutes.model import LocalMinutes
+        from tower_minutes.runtime import ManagedMinutes
         from tower_multichannel.pipeline import process
 
         samples_by_channel = []
@@ -1227,7 +1231,13 @@ class IngressTransportTests(PostgresFixture):
                             expected_room_version=view["room_version"])
             folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="tower-multichannel-")))
             repository = Minutes(store, folder)
-            model = LocalMinutes(os.environ["TOWER_MINUTES_TEST_URL"]) if corpus else self.minutes_model
+            model = self.minutes_model
+            if corpus:
+                if checkpoint := os.environ.get("TOWER_MINUTES_GGUF"):
+                    model = ManagedMinutes(checkpoint, os.environ["TOWER_MINUTES_CPU_SERVER"],
+                                           os.environ.get("TOWER_MINUTES_GPU_SERVER"))
+                else:
+                    model = LocalMinutes(os.environ["TOWER_MINUTES_TEST_URL"])
             executor = stack.enter_context(ThreadPoolExecutor(max_workers=1)) if corpus else None
             worker = RoomMinutes(rid, repository, roles["minutes"], model, executor=executor)
             self.assertFalse(worker.step())

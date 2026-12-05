@@ -1,6 +1,6 @@
 from collections import defaultdict
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from functools import partial
 import json
 import logging
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import sysconfig
 from tempfile import TemporaryDirectory
 from time import perf_counter
 import wave
@@ -190,6 +191,58 @@ def _decode(pieces, decoder, settings):
     return words, unresolved
 
 
+def _transcribe_tracks(pieces, settings, baseline_pcm, device):
+    whisper = LocalWhisper(os.environ["TOWER_STT_MODEL_PATH"], device)
+    decoder = partial(whisper.timed_words, language=settings.language)
+    words, missed = _decode(pieces, decoder, settings)
+    conventional = None
+    if baseline_pcm is not None:
+        conventional = " ".join(word[2].strip() for word in transcribe(
+            decoder, baseline_pcm, 0, settings.window, settings.overlap))
+    return words, missed, conventional
+
+
+def _transcribe_on_gpu(directory, pieces, settings, baseline_pcm):
+    tracks = []
+    for speaker, spans in pieces.items():
+        for start, end, pcm in spans:
+            name = f"whisper-{len(tracks)}.npy"
+            np.save(directory / name, pcm, allow_pickle=False)
+            tracks.append((speaker, start, end, name))
+    if baseline_pcm is not None:
+        np.save(directory / "whisper-baseline.npy", baseline_pcm, allow_pickle=False)
+    job = {"tracks": tracks, "settings": asdict(settings), "baseline": baseline_pcm is not None}
+    (directory / "whisper-input.json").write_text(json.dumps(job), encoding="utf-8")
+    env = os.environ.copy()
+    if sys.platform.startswith("linux"):
+        # CTranslate2 loads these when its process starts.
+        packages = Path(sysconfig.get_path("purelib")) / "nvidia"
+        libraries = [str(path) for name in ("cublas", "cudnn", "cuda_nvrtc")
+                     if (path := packages / name / "lib").is_dir()]
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [*libraries, env.get("LD_LIBRARY_PATH")]))
+    subprocess.run([sys.executable, "-B", "-m", "tower_multichannel.pipeline", str(directory)],
+                   cwd=Path(__file__).resolve().parents[1], env=env, timeout=settings.timeout, check=True)
+    words, missed, baseline = json.loads((directory / "whisper-output.json").read_text(encoding="utf-8"))
+    return words, [Activity(*part) for part in missed], baseline
+
+
+def _whisper_child(directory):
+    job = json.loads((directory / "whisper-input.json").read_text(encoding="utf-8"))
+    pieces = defaultdict(list)
+    with ExitStack() as files:
+        def read(name):
+            pcm = np.load(directory / name, allow_pickle=False, mmap_mode="r")
+            files.callback(pcm._mmap.close)
+            return pcm
+
+        for speaker, start, end, name in job["tracks"]:
+            pieces[speaker].append((start, end, read(name)))
+        baseline_pcm = read("whisper-baseline.npy") if job["baseline"] else None
+        words, missed, baseline = _transcribe_tracks(pieces, Settings(**job["settings"]), baseline_pcm, "cuda")
+        result = words, [(part.speaker, part.start, part.end) for part in missed], baseline
+        (directory / "whisper-output.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+
+
 def process(origin, periods, chunks, read_pcm, *, settings=None, baseline=False):
     settings = settings or Settings.from_env()
     timings = {}
@@ -224,7 +277,7 @@ def process(origin, periods, chunks, read_pcm, *, settings=None, baseline=False)
         timings["diarization"] = round(perf_counter() - began, 3)
         began = perf_counter()
         enhanced = []
-        jobs = regional_jobs(directory, channels, availability, activities)
+        jobs = [] if os.environ.get("TOWER_DISABLE_GSS") == "1" else regional_jobs(directory, channels, availability, activities)
         if jobs:
             (directory / "separation.json").write_text(json.dumps(jobs), encoding="utf-8")
             try:
@@ -250,13 +303,18 @@ def process(origin, periods, chunks, read_pcm, *, settings=None, baseline=False)
                         len(channels), reasons.capitalize() or "Há trechos de fala sem áudio disponível", suffix)
         conventional = None
         if pieces or baseline:
-            whisper = LocalWhisper(os.environ["TOWER_STT_MODEL_PATH"], os.environ.get("TOWER_STT_DEVICE", "cpu"))
-            decoder = partial(whisper.timed_words, language=settings.language)
-            words, missed = _decode(pieces, decoder, settings)
+            device = os.environ.get("TOWER_STT_DEVICE", "cpu")
+            baseline_pcm = channels[0].pcm if baseline else None
+            if device == "cuda":
+                try:
+                    words, missed, conventional = _transcribe_on_gpu(directory, pieces, settings, baseline_pcm)
+                except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                    LOG.warning("Whisper na GPU falhou (%s). Repetindo a transcrição na CPU.", type(exc).__name__)
+                    device = "cpu"
+            if device != "cuda":
+                words, missed, conventional = _transcribe_tracks(pieces, settings, baseline_pcm, device)
+            LOG.info("Whisper concluiu a transcrição em %s.", device.upper())
             inaudible.extend(missed)
-            if baseline:
-                conventional = " ".join(word[2].strip() for word in transcribe(
-                    decoder, channels[0].pcm, 0, settings.window, settings.overlap))
         else:
             words = {}
         timings["transcription"] = round(perf_counter() - began, 3)
@@ -270,3 +328,7 @@ def process(origin, periods, chunks, read_pcm, *, settings=None, baseline=False)
         if baseline:
             output["baseline_text"] = conventional
         return output
+
+
+if __name__ == "__main__":
+    _whisper_child(Path(sys.argv[1]))

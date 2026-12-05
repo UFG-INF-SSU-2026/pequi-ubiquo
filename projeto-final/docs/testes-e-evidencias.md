@@ -362,6 +362,18 @@ Revisão documental sobre `18ca6d2`, vinculada ao TF-15 e aos cenários vigentes
 
 O Codex auxiliou na redação, na organização dos tempos e na diagramação. No Windows, os slides foram compilados com Tectonic e tema UFGTeX. Os PDFs foram renderizados com `pdftoppm`, conferidos visualmente e verificados por extração de texto e contagem de páginas. O Q0 foi executado com `python -B projeto-final/docs/verificar_acervo.py` no início e ao final. O aceite físico integrado segue pendente no TF-15.
 
+### Verificação da Beta 1.0.2
+
+Em 04/12/2026, a árvore local sobre `44bd6d0` foi empacotada com `python -B release/empacotar.py` (Windows, Inno Setup 6.7.3) e `python3 -B release/empacotar.py --sem-apk` (Ubuntu 26.04 WSL, `dpkg-deb`), a partir de `projeto-final/`. A edição Ubuntu do Processamento recomenda `libvulkan1`. O manifesto em `dados/releases/1.0.2/SHA256SUMS.txt` foi conferido para o APK, os dois `.exe` e os dois `.deb`.
+
+No Android, `gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --offline --console=plain` passou, com dez testes JVM registrados. O `aapt` confirmou `br.ufg.towerai.finalapp`, versão `1.0.2`, código 9 e API mínima 29. O `apksigner verify --print-certs` confirmou o mesmo certificado de debug da Beta 1.0.1. Os arquivos `.exe` dos dois componentes informaram a versão `1.0.2` nos metadados.
+
+No Ubuntu, `apt-get -s install` resolveu a atualização dos dois componentes. O executor `dados/ensaios/v1.0.2-ubuntu-verificacao.sh` conferiu versão, arquitetura, arquivos CUDA/Vulkan, inicializadores e geração e importação do vínculo em diretórios isolados. Os logs do empacotamento e da validação ficam em `dados/ensaios/v1.0.2-*.log`. O Q0 passou antes e depois da entrega. O Codex executou o empacotamento, as verificações e a revisão do relatório, dos slides, do artigo, do roteiro e do guia. [Relatório técnico](relatorio-tecnico-beta-1.0.2.pdf) · [TF-15](tickets/TF-15-aceite-e-entrega.md)
+
+No ensaio de cinco canais do TF-14, a soma dos tempos medidos após o dreno foi de 132,1 s com Whisper e Qwen em CPU e 44,8 s com os dois na GPU. A projeção com 12 s de dreno é de 144,1 s para 56,8 s, com redução aproximada de 61%. Trata-se de uma estimativa até o fim da síntese, sem tempo de fila, renderização ou disponibilização pelo catálogo. [Condições e logs do ensaio](tickets/TF-14-recuperacao-e-medicao.md#ciclo-de-inferência-na-gpu--04122026)
+
+O Codex converteu o relatório da Beta 1.0.2 para uma fonte LaTeX autônoma em A4. As cinco páginas foram compiladas com Tectonic e renderizadas com `pdftoppm` para revisão visual. A conferência comparou os nomes dos cinco pacotes, seus hashes e os tempos da edição anterior. O Q0 passou após a revisão documental. [Fonte LaTeX](relatorio-tecnico-beta-1.0.2.tex) · [Relatório técnico](relatorio-tecnico-beta-1.0.2.pdf)
+
 ## Cenários de aceite do projeto final
 
 Esta seção mantém os cenários da versão 2.3. Para as salas atuais, use a matriz de rastreabilidade e os cenários da [rede de sensores v3](rede-sensores-v3.md).

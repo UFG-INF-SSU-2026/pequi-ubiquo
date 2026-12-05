@@ -270,8 +270,10 @@ def serve(commands, env, monitor=()):
     with ExitStack() as stack:
         processes = list(monitor)
         for name, *command in commands:
-            child = subprocess.Popen((sys.executable, "-B", *command), cwd=ROOT, env=env)
-            stack.callback(stop_child, child)
+            runs_inference = command == ["-m", "tower_minutes.worker"]
+            child = subprocess.Popen((sys.executable, "-B", *command), cwd=ROOT, env=env,
+                                     start_new_session=runs_inference and os.name != "nt")
+            stack.callback(stop_inference_tree if runs_inference else stop_child, child)
             processes.append((name, child))
         while True:
             for name, child in processes:
@@ -289,6 +291,22 @@ def stop_child(child):
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait()
+
+
+def stop_inference_tree(child):
+    if os.name == "nt":
+        try:
+            if child.poll() is None:
+                subprocess.run(("taskkill", "/PID", str(child.pid), "/T", "/F"), timeout=10,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        finally:
+            stop_child(child)
+        return
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    child.wait()
 
 
 def main():
@@ -368,14 +386,14 @@ def main():
         if args.multicanal and (args.qwen_asr or args.intencoes_legadas):
             parser.error("Use --fonte-unica com o Qwen3-ASR ou com intenções legadas.")
         if args.multicanal:
-            from provision import prepare_multichannel, start_model_server
+            from provision import prepare_multichannel
 
             args.whisper, qwen, llama = prepare_multichannel(
                 ROOT, DATA, env, Path(sys.executable), args.whisper, manage_minutes=not args.qwen,
+                device=args.dispositivo,
             )
             if not args.qwen:
-                args.qwen, server = start_model_server(qwen, llama, cleanup, stop_child)
-                monitor.append(("Qwen2.5", server))
+                env.update(TOWER_MINUTES_GGUF=str(qwen), TOWER_MINUTES_CPU_SERVER=str(llama))
         elif args.ia and not args.captura_apenas:
             if SOURCE:
                 parser.error("Para Qwen3-ASR gerenciado de fonte única, use o pacote instalado.")
@@ -384,7 +402,7 @@ def main():
             if args.asr_python or args.qwen or args.intencoes_legadas:
                 raise ValueError("Use --ia com os modelos gerenciados ou configure os modelos manualmente.")
             args.qwen_asr, args.asr_python, gguf, llama, args.dispositivo = prepare_dependencies(True, True, args.dispositivo)
-            args.qwen, server = start_model_server(gguf, llama, cleanup, stop_child)
+            args.qwen, server = start_model_server(gguf, llama, cleanup)
             monitor.append(("Qwen2.5", server))
         processing_model_environment(args, env)
         run((*COMPOSE, "up", "-d", "--wait"), env)
@@ -394,7 +412,7 @@ def main():
             workers.append(("Intenções legadas", "-m", "tower_intent.worker"))
         if not args.multicanal and (args.whisper or args.qwen_asr):
             workers.append(("Qwen3-ASR" if args.qwen_asr else "Whisper", "-m", "tower_stt.worker"))
-        if args.qwen:
+        if args.qwen or args.multicanal:
             workers.append(("Atas", "-m", "tower_minutes.worker"))
         web = urlsplit(env["TOWER_WEB_ORIGIN"])
         if web.scheme == "http" and web.hostname in {env["TOWER_HTTPS_BIND"], "127.0.0.1", "localhost"}:
@@ -408,7 +426,7 @@ def processing_model_environment(args, env):
     env["TOWER_MULTICHANNEL"] = "1" if args.multicanal else "0"
     if args.whisper:
         env.update(TOWER_STT_MODEL_PATH=str(args.whisper.resolve(strict=True)),
-                   TOWER_STT_DEVICE=args.dispositivo or "cpu")
+                   TOWER_STT_DEVICE=env.get("TOWER_STT_DEVICE", "cpu") if args.multicanal else args.dispositivo or "cpu")
     if args.qwen_asr:
         if args.intencoes_legadas:
             raise ValueError("Os comandos legados dependem da transcrição incremental do Whisper.")

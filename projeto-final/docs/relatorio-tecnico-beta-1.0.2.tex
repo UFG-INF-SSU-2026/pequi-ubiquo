@@ -1,0 +1,299 @@
+\documentclass[a4paper,11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=23mm,headheight=15pt]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{array,booktabs,tabularx}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[unicode,hidelinks]{hyperref}
+
+\definecolor{TowerInk}{HTML}{142A3A}
+\definecolor{TowerTeal}{HTML}{126260}
+\definecolor{TowerMuted}{HTML}{455C66}
+\definecolor{TowerRule}{HTML}{CAD8D8}
+\definecolor{TowerTint}{HTML}{EDF5F4}
+\definecolor{TowerStripe}{HTML}{F4F8FA}
+
+\hypersetup{
+  pdftitle={Tower AI: Relatório técnico da Beta 1.0.2},
+  pdfauthor={Equipe Pequi Ubíquo, INF/UFG},
+  pdfsubject={Arquitetura, inferência e distribuição da Beta 1.0.2},
+  pdflang={pt-BR},
+}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.65em}
+\setlength{\emergencystretch}{2em}
+\setlength{\tabcolsep}{7pt}
+\renewcommand{\arraystretch}{1.25}
+\raggedbottom
+\color{TowerInk}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\bfseries Tower AI \enspace|\enspace Pequi Ubíquo}
+\fancyhead[R]{\small\sffamily\color{TowerMuted} INF/UFG \enspace|\enspace Beta 1.0.2}
+\fancyfoot[L]{\footnotesize\sffamily\color{TowerMuted} Relatório técnico do projeto, 04/12/2026}
+\fancyfoot[R]{\footnotesize\sffamily\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{TowerRule}\leaders\hrule height\headrulewidth\hfill}}
+\renewcommand{\footrule}{\hbox to\headwidth{\color{TowerRule}\leaders\hrule height\footrulewidth\hfill}}
+
+\titleformat{\section}
+  {\sffamily\bfseries\LARGE\color{TowerInk}}
+  {\textcolor{TowerTeal}{\thesection}}{0.65em}{}
+\titleformat{\subsection}
+  {\sffamily\bfseries\large\color{TowerTeal}}{}{0pt}{}
+\titlespacing*{\section}{0pt}{0pt}{0.75em}
+\titlespacing*{\subsection}{0pt}{1em}{0.35em}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\tableheading}[1]{\sffamily\bfseries #1}
+\newcommand{\eyebrow}[1]{\textcolor{TowerTeal}{\sffamily\bfseries\small #1}\par}
+\newcommand{\factbox}[1]{%
+  \begingroup
+  \setlength{\fboxsep}{12pt}%
+  \noindent\colorbox{TowerTint}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{#1}}%
+  \endgroup\par
+}
+\newcommand{\checksum}[2]{%
+  \textbf{#1}\par\nopagebreak
+  {\small\texttt{#2}\par}%
+}
+
+\begin{document}
+
+\vspace*{10mm}
+\eyebrow{RELATÓRIO TÉCNICO DO PROJETO FINAL}
+{\sffamily\bfseries\fontsize{40}{44}\selectfont Tower AI\par}
+{\sffamily\Large Captação multicanal e geração local\\
+de atas de reuniões\par}
+
+\medskip
+\textbf{Beta 1.0.2} \enspace|\enspace 4 de dezembro de 2026
+
+\textbf{Equipe Pequi Ubíquo}\\
+Thiago Nascente, Samuel Machado, Moisés Protázio e Vinícius Benevides\\
+Instituto de Informática, Universidade Federal de Goiás\\
+Engenharia de Software, Software para Sistemas Ubíquos (INF0483)
+
+\bigskip
+\factbox{%
+  {\sffamily\bfseries\Large\textcolor{TowerTeal}{1 min 27 s a menos}\par}%
+  Na pauta sintética, a soma das etapas medidas após o dreno caiu de
+  cerca de 2 min 12 s para 45 s. Incluindo 12 s de dreno, a estimativa
+  do encerramento ao fim da síntese é de \textbf{\mbox{2 min 24 s} para \mbox{57 s}}.%
+}
+
+\subsection*{Resumo}
+
+Celulares Android captam a reunião simultaneamente e enviam canais de áudio
+separados pela rede local. Depois do encerramento, o Processamento
+reconstrói os canais, transcreve por falante e publica a ata com evidências
+no catálogo web.
+
+A Beta 1.0.2 alterna o uso da GPU entre a separação acústica, a transcrição
+e a síntese. O Processamento grava a transcrição antes de carregar o Qwen.
+Isso permite repetir a síntese com os dados já salvos. A distribuição
+reúne um APK e quatro instaladores para Windows e Ubuntu.
+
+\subsection*{Conteúdo}
+\begin{tabularx}{\linewidth}{@{}Y r@{}}
+  \hyperref[sec:arquitetura]{Arquitetura e fluxo da reunião} & \pageref{sec:arquitetura} \\
+  \hyperref[sec:inferencia]{Inferência e tempo da ata} & \pageref{sec:inferencia} \\
+  \hyperref[sec:distribuicao]{Distribuição e integridade} & \pageref{sec:distribuicao} \\
+  \hyperref[sec:validacao]{Validação e pendências} & \pageref{sec:validacao}
+\end{tabularx}
+
+\clearpage
+\section{Da sala ao catálogo}
+\label{sec:arquitetura}
+
+Os participantes compartilham a mesma rede local (LAN). A configuração de
+referência separa Broker e Processamento em dois computadores. No Windows,
+os dois papéis também podem operar no mesmo PC.
+
+\begingroup
+\small
+\rowcolors{2}{TowerStripe}{white}
+\begin{tabularx}{\linewidth}{P{30mm}Y P{44mm}}
+  \toprule
+  \tableheading{Parte} & \tableheading{Responsabilidade} & \tableheading{Interface} \\
+  \midrule
+  Android & Cria ou ingressa na sala. Os celulares autorizados captam ao mesmo tempo.
+  O criador controla o ciclo e o temporizador. & HTTPS para ingresso e AMQPS para os blocos de áudio. \\
+  Broker & RabbitMQ 4.4.1 entrega áudio e eventos. Mantém filas e permissões por sala.
+  & AMQPS com TLS mútuo. Administração local autenticada. \\
+  Processamento & Controla a sessão, confirma a admissão durável, executa os modelos e publica a ata.
+  & PostgreSQL 18.7, catálogo HTTP na LAN e modelos locais. \\
+  \bottomrule
+\end{tabularx}
+\endgroup
+
+\subsection{Captura e entrega}
+
+Cada celular transmite blocos PCM mono de 16 kHz. Sala, período, dispositivo,
+fluxo e sequência identificam os blocos para deduplicação. O Broker confirma
+a entrega da publicação. A admissão durável do bloco ocorre após a gravação
+no PostgreSQL.
+
+\subsection{Encerramento e publicação}
+
+O encerramento abre uma janela de dreno de até 12 segundos. O sistema admite
+os blocos finais, reconstrói os canais por timestamp e inicia uma tarefa na
+fila de atas. Quando o resultado acústico já está salvo, o worker pode
+refazer a síntese sem repetir a transcrição.
+
+O Qwen usa segmentos identificados para fundamentar assuntos, decisões e
+encaminhamentos. O validador confere as citações. O PDF registra lacunas,
+baixa confiança e uso de canal único. O catálogo permite abrir e baixar atas
+pela LAN. Como a consulta é oferecida sem login, o acesso ao catálogo
+depende do isolamento da rede.
+
+\subsection{Operação na rede local}
+
+A configuração inicial baixa dependências, imagens e modelos. A operação
+foi projetada para permanecer local após essa preparação. O aceite físico
+completo com a WAN desligada segue no TF-15.
+
+\clearpage
+\section{O que mudou no tempo da ata}
+\label{sec:inferencia}
+
+O Pyannote Community-1 usa modelos de IA para identificar os intervalos de
+cada falante e roda em CPU na configuração gerenciada. O GPU-GSS usa esses
+intervalos para separar sinais sobrepostos em CUDA. Em seguida, o Whisper
+large-v3-turbo transcreve em um subprocesso CUDA. Depois que ele encerra e
+a transcrição é salva, o Qwen2.5-7B-Instruct inicia via Vulkan e permanece
+ativo durante os lotes daquela ata.
+
+Whisper e Qwen podem repetir suas etapas em CPU se a aceleração falhar. Quando
+a separação fica indisponível, o pipeline usa o melhor canal e registra a
+limitação na ata.
+
+\subsection{Comparação com a mesma pauta}
+
+\begingroup
+\small
+\rowcolors{2}{TowerStripe}{white}
+\begin{tabularx}{\linewidth}{Y r r}
+  \toprule
+  \tableheading{Etapa} & \tableheading{Whisper e Qwen em CPU} &
+  \tableheading{Whisper e Qwen na GPU} \\
+  \midrule
+  Reconstrução & 0,14 s & 0,08 s \\
+  Diarização (CPU) & 22,04 s & 18,44 s \\
+  Separação GPU-GSS & 10,08 s & 12,70 s \\
+  Transcrição Whisper & \textbf{47,52 s} & \textbf{4,57 s} \\
+  Qwen até concluir a resposta\textsuperscript{1} & \textbf{52,32 s} & \textbf{9,04 s} \\
+  \midrule
+  Soma após o dreno & 2 min 12 s & 45 s \\
+  \rowcolor{TowerTint}
+  \textbf{Estimativa com 12 s de dreno} & \textbf{2 min 24 s} & \textbf{57 s} \\
+  \bottomrule
+\end{tabularx}
+\endgroup
+
+{\small\textsuperscript{1} Intervalo registrado no log entre o início do
+processo do Qwen e o fim da resposta, incluindo o carregamento.\par}
+
+\textbf{Interpretação.} A estimativa soma os tempos das etapas e 12 s de
+dreno. A redução estimada é de \textbf{61\%}. A espera na fila, a
+renderização do PDF e a publicação HTTP ficam fora da conta.
+
+\textbf{Condições do ensaio.} Windows com RTX 5060 Ti de 16 GB, cinco
+canais e 18,1 s de áudio útil. Foram executados dois ciclos GPU e um ciclo
+CPU. A tabela usa o segundo ciclo GPU. O Qwen produziu 282 tokens na CPU e
+343 por ciclo na GPU, a 6,62 e 59,21--65,70 tokens/s, respectivamente.
+O mesmo áudio serviu de entrada. Os resultados caracterizam esta pauta
+curta de bancada.
+
+\clearpage
+\section{Pacotes da Beta 1.0.2}
+\label{sec:distribuicao}
+
+O APK preserva a identidade de assinatura de debug da Beta 1.0.1 e usa o
+código de versão 9. O Inno Setup gerou os dois instaladores Windows.
+O \texttt{dpkg-deb} gerou os dois pacotes Ubuntu amd64.
+
+\begingroup
+\small
+\rowcolors{2}{TowerStripe}{white}
+\begin{tabularx}{\linewidth}{P{31mm}P{29mm}Y}
+  \toprule
+  \tableheading{Plataforma} & \tableheading{Componente} & \tableheading{Arquivo de entrega} \\
+  \midrule
+  Android 10+ & APK & \nolinkurl{tower-ai-android-1.0.2.apk} \\
+  Windows x64 & Processamento & \nolinkurl{tower-ai-processamento-windows-1.0.2-setup.exe} \\
+  Windows x64 & Broker & \nolinkurl{tower-ai-broker-windows-1.0.2-setup.exe} \\
+  Ubuntu 26.04 x64 & Processamento & \nolinkurl{tower-ai-processamento-ubuntu-1.0.2.deb} \\
+  Ubuntu 26.04 x64 & Broker & \nolinkurl{tower-ai-broker-ubuntu-1.0.2.deb} \\
+  \bottomrule
+\end{tabularx}
+\endgroup
+
+\subsection{Integridade dos arquivos}
+
+Os cinco hashes SHA-256 foram recalculados a partir dos instaladores.
+Os arquivos, o guia e o manifesto \texttt{SHA256SUMS.txt} estão em
+\nolinkurl{projeto-final/dados/releases/1.0.2/}.
+
+\checksum{Android 10+ \enspace|\enspace APK}{6c255a4ac83f92d9baa32321b0e50654419db7cdc3efe9b55af0f6d2fea66fda}
+\checksum{Windows x64 \enspace|\enspace Processamento}{acc770dc79fb947011901d8cf149820264faa5676eb46a19260899132ecdb2b8}
+\checksum{Windows x64 \enspace|\enspace Broker}{24326edd768bb826a281d684cfc9f97bf7cdcab18b34441572163454d688e16b}
+\checksum{Ubuntu 26.04 x64 \enspace|\enspace Processamento}{612394b99b7a56b2fb8597363930d0bf5d61a09282d7de0e06c21f32f48d2d40}
+\checksum{Ubuntu 26.04 x64 \enspace|\enspace Broker}{a55f93442bf16a8cc5a40e426c09a29a7fc9b8008ed6b3df51fc5b55db64fbae}
+
+\clearpage
+\section{Evidências e pendências}
+\label{sec:validacao}
+
+\begingroup
+\small
+\rowcolors{2}{TowerStripe}{white}
+\begin{tabularx}{\linewidth}{P{40mm}Y}
+  \toprule
+  \tableheading{Verificação} & \tableheading{Evidência observada} \\
+  \midrule
+  Android & Compilação do APK e do APK de instrumentação. A suíte JVM registrou dez testes.
+  Pacote, versão, API mínima e certificado foram conferidos. \\
+  Windows & Compilação dos dois instaladores e conferência dos metadados de produto.
+  A integração publicou o PDF em dois ciclos reais de GPU com banco e Broker de teste. \\
+  Ubuntu 26.04 no WSL & Extração dos arquivos \texttt{.deb} e comparação com o código da revisão.
+  Os inicializadores 1.0.2 operaram em diretórios isolados e o Broker importou o vínculo TLS.
+  A simulação do \texttt{apt} resolveu as dependências. \\
+  Ata e recuperação & O TA12 verificou reentrega, reaproveitamento do mesmo snapshot e acesso ao PDF.
+  O TA14 registrou a alternância de modelos, a geração em CPU e as medições. \\
+  \bottomrule
+\end{tabularx}
+\endgroup
+
+\subsection{Ensaios pendentes}
+
+O TF-15 registra como pendentes a confirmação da aceleração em Ubuntu com GPU
+compatível e o teste físico com celulares e WAN desligada. Em reuniões
+longas e salas com mais sobreposição, o tempo deve ser medido até o PDF
+estar disponível no catálogo.
+
+\subsection{Rastreabilidade}
+
+\textbf{Arquitetura e contrato.}
+\nolinkurl{docs/rede-sensores-v3.md} e
+\nolinkurl{docs/transcricao-multicanal.md}.
+
+\textbf{Regressões e distribuição.}
+\nolinkurl{docs/testes-e-evidencias.md}, fichas TF-12, TF-14, TF-15 e
+\nolinkurl{release/README.md}.
+
+\textbf{Base da revisão.} \texttt{44bd6d0} com as alterações locais da
+Beta 1.0.2. Os logs de empacotamento estão em \nolinkurl{dados/ensaios/}
+e os ensaios acústicos em \nolinkurl{dados/gpu-bancada/}.
+
+\end{document}

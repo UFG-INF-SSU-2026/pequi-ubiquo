@@ -26,18 +26,30 @@ class LaunchModes(TestCase):
                   patch.object(alpha, "run"),
                   patch.object(alpha, "prepare_database"),
                   patch.object(alpha, "serve") as serve,
-                  patch.object(provision, "prepare_multichannel", return_value=(whisper, None, None)) as prepare,
-                  patch.object(provision, "start_model_server", return_value=(qwen, object()))):
+                  patch.object(provision, "prepare_multichannel",
+                               return_value=(whisper, Path("qwen.gguf"), Path("llama-server"))) as prepare,
+                  patch.object(provision, "start_model_server", return_value=(qwen, object())) as eager_qwen):
                 alpha.main()
-                workers, actual_env, _ = serve.call_args.args
+                workers, actual_env, monitor = serve.call_args.args
+                self.assertFalse(monitor)
+                eager_qwen.assert_not_called()
                 return workers, actual_env, prepare.call_count
 
     def test_plain_start_launches_multichannel_and_minutes_worker(self):
         workers, env, prepared = self.launch()
         self.assertEqual(env["TOWER_MULTICHANNEL"], "1")
         self.assertEqual(prepared, 1)
+        self.assertEqual(env["TOWER_MINUTES_GGUF"], "qwen.gguf")
+        self.assertEqual(env["TOWER_MINUTES_CPU_SERVER"], "llama-server")
         self.assertIn(("Atas", "-m", "tower_minutes.worker"), workers)
         self.assertFalse(any("tower_stt.worker" in entry for entry in workers))
+
+    def test_explicit_qwen_url_keeps_the_remote_model_lifecycle(self):
+        workers, env, prepared = self.launch("--qwen", "http://127.0.0.1:8081")
+        self.assertEqual(prepared, 1)
+        self.assertNotIn("TOWER_MINUTES_GGUF", env)
+        self.assertEqual(env["TOWER_MINUTES_MODEL_URL"], "http://127.0.0.1:8081")
+        self.assertIn(("Atas", "-m", "tower_minutes.worker"), workers)
 
     def test_capture_only_skips_model_provisioning(self):
         workers, env, prepared = self.launch("--captura-apenas")

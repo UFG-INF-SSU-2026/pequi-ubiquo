@@ -1,10 +1,15 @@
+from contextlib import contextmanager
+from io import BytesIO
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from tower_minutes.model import EvidenceError, LocalMinutes, build_document, validate
+from tower_minutes.model import EvidenceError, LocalMinutes, ModelError, build_document, validate
 from tower_minutes.pdf import render_pdf
+from tower_minutes.runtime import ManagedMinutes
 from tower_minutes.storage import artifact_path
 
 
@@ -63,6 +68,27 @@ class MinutesEvidenceTests(unittest.TestCase):
         self.assertEqual(document["unverified_items"], 1)
         self.assertEqual(document["decisions"], [])
 
+    def test_minutes_allow_slow_multichannel_generation_on_cpu(self):
+        segments = [{"evidence": "E0001", "turn": 1, "start_ms": 0, "end_ms": 1200,
+                     "text": "A revisão do manual foi discutida."}]
+        citation = {"evidence": "E0001", "quote": segments[0]["text"]}
+        model = LocalMinutes("http://127.0.0.1:8080")
+
+        def generate(req, *, timeout):
+            query = json.loads(req.data)
+            # A CPU do ensaio gerava cerca de cinco tokens por segundo.
+            elapsed = 30 + query["max_tokens"] / 4.9
+            if elapsed > timeout:
+                raise TimeoutError("A síntese ainda estava em andamento")
+            sections = query["response_format"]["json_schema"]["schema"]["properties"]
+            document = {**dict.fromkeys(sections, []), "topics": [citation]}
+            response = {"choices": [{"message": {"content": json.dumps(document)}}]}
+            return BytesIO(json.dumps(response).encode())
+
+        with patch.object(model.http, "open", side_effect=generate):
+            document = build_document(segments, lambda batch: model(batch, multichannel=True), multichannel=True)
+        self.assertEqual(document["topics"], [citation])
+
     @unittest.skipUnless(os.environ.get("TOWER_MINUTES_TEST_URL"), "TA12 facultativo com Qwen local")
     def test_qwen_locally_builds_a_grounded_minutes_pdf(self):
         from pypdf import PdfReader
@@ -91,3 +117,43 @@ class MinutesEvidenceTests(unittest.TestCase):
             text = " ".join(page.extract_text() for page in PdfReader(pdf).pages)
             self.assertIn("Ana Costa", text)
             self.assertIn("E0001-E0002", text)
+
+
+class ManagedMinutesTests(unittest.TestCase):
+    def test_keeps_one_server_per_document_and_releases_gpu_before_cpu_retry(self):
+        segments = [{"evidence": f"E{index:04}", "turn": index, "start_ms": index * 1000,
+                     "end_ms": index * 1000 + 500, "text": f"Item {index}. " * 70} for index in range(9)]
+        events = []
+        gpu_batches = 0
+
+        @contextmanager
+        def server(_checkpoint, binary, *, gpu):
+            events.append(("start", binary))
+            try:
+                yield binary, None
+            finally:
+                events.append(("stop", binary))
+
+        def model(binary):
+            def complete(batch, *, multichannel):
+                nonlocal gpu_batches
+                events.append(("batch", binary))
+                if binary == "gpu":
+                    gpu_batches += 1
+                    if gpu_batches == 2:
+                        raise ModelError("GPU indisponível durante o segundo lote")
+                return {"summary": [], "topics": [], "decisions": [], "action_items": []}
+            return complete
+
+        managed = ManagedMinutes("checkpoint", "cpu", "gpu")
+        with (patch("tower_minutes.runtime.model_server", side_effect=server),
+              patch("tower_minutes.runtime.LocalMinutes", side_effect=model),
+              self.assertLogs("tower_minutes.runtime", level="WARNING")):
+            for _ in range(2):
+                self.assertTrue(managed.build(segments, [], multichannel=True)["summary"])
+            self.assertEqual(managed.build([], [], multichannel=False)["summary"], [])
+        self.assertEqual(events, [
+            ("start", "gpu"), ("batch", "gpu"), ("batch", "gpu"), ("stop", "gpu"),
+            ("start", "cpu"), ("batch", "cpu"), ("batch", "cpu"), ("stop", "cpu"),
+            ("start", "gpu"), ("batch", "gpu"), ("batch", "gpu"), ("stop", "gpu"),
+        ])

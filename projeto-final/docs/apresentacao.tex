@@ -39,7 +39,7 @@
 \subtitle{Captação multicanal e geração local de atas}
 \author[Pequi Ubíquo]{Thiago Nascente \and Samuel Machado \and Moisés Protázio \and Vinícius Benevides}
 \institute[INF/UFG]{Instituto de Informática da UFG\\Software para Sistemas Ubíquos (INF0483)}
-\date{Projeto final \enspace\textperiodcentered\enspace Beta v1.0.1}
+\date{Projeto final \enspace\textperiodcentered\enspace Beta v1.0.2}
 \hypersetup{pdftitle={Tower AI - Captação multicanal e geração local de atas}}
 
 \begin{document}
@@ -53,7 +53,7 @@
   {\small Thiago Nascente, Samuel Machado, Moisés Protázio e Vinícius Benevides\par}
   \vspace{0.65em}
   {\small Software para Sistemas Ubíquos (INF0483) \enspace\textperiodcentered\enspace INF/UFG\par}
-  {\small Projeto final \enspace\textperiodcentered\enspace Beta v1.0.1\par}
+  {\small Projeto final \enspace\textperiodcentered\enspace Beta v1.0.2\par}
 \end{frame}
 \setbeamertemplate{footline}{%
   \raisebox{7pt}[0pt][0pt]{%
@@ -158,7 +158,8 @@
   \vspace{0.9em}
   \begin{itemize}
     \item O GPU-GSS tenta separar falas com dois ou mais canais simultâneos e GPU NVIDIA compatível.
-    \item Quando a separação fica indisponível, o sistema usa o melhor canal e registra a limitação.
+    \item Whisper e Qwen usam a GPU em sequência. A transcrição é salva antes de iniciar a síntese.
+    \item Com aceleração indisponível, a inferência usa CPU e a separação recorre ao melhor canal quando necessário.
   \end{itemize}
 \end{frame}
 

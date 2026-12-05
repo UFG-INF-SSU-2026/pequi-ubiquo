@@ -7,12 +7,9 @@ import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import time
-from urllib.request import ProxyHandler, build_opener
 
 from downloads import download, extract
 
@@ -28,6 +25,12 @@ LLAMA = {
            "98ce6d0a8b081afd9fc5b89f2af9ead030fc4ea9d54957eddd778e573c7ae52f"),
     "posix": ("llama-b12894-bin-ubuntu-x64.tar.gz", 23610858,
               "6c2ac2df701df27020074f18fd2042078297250a5e40ba4e569092cef42c6a7e"),
+}
+LLAMA_VULKAN = {
+    "nt": ("llama-b12894-bin-win-vulkan-x64.zip", 40122984,
+           "75aaf4026c986f011687850d93659129a26c8febdd7a3d3d4f47ca4ff4db648b"),
+    "posix": ("llama-b12894-bin-ubuntu-vulkan-x64.tar.gz", 38168185,
+              "eb0e8070c52f943ddaea83cf7a4e4d29f12552d28157056dc6f771e8a55f1629"),
 }
 ASR_FILES = {
     "chat_template.json": (1161, "75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff"),
@@ -160,9 +163,9 @@ def model(data, repo, revision, files):
     return directory
 
 
-def llama_server(data):
-    name, size, digest = LLAMA[os.name]
-    folder = data / "runtime" / "llama-b12894"
+def llama_server(data, *, gpu=False):
+    name, size, digest = (LLAMA_VULKAN if gpu else LLAMA)[os.name]
+    folder = data / "runtime" / ("llama-b12894-vulkan" if gpu else "llama-b12894")
     server_name = executable("llama-server")
     location = folder / "servidor.txt"
     if location.is_file():
@@ -316,8 +319,14 @@ def acoustic_environment(root, data, kind):
     return interpreter
 
 
-def prepare_multichannel(root, data, env, interpreter, whisper, *, manage_minutes):
+def prepare_multichannel(root, data, env, interpreter, whisper, *, manage_minutes, device=None):
     model_dir = data / "modelos"
+    gpu = device != "cpu" and (device == "cuda" or default_device() == "cuda")
+    whisper_gpu = gpu and (manage_minutes or device == "cuda")
+    env["TOWER_STT_DEVICE"] = "cuda" if whisper_gpu else "cpu"
+    env["TOWER_DISABLE_GSS"] = "1" if device == "cpu" or not (gpu or env.get("TOWER_GSS_PYTHON")) else "0"
+    if device == "cpu":
+        env["TOWER_PYANNOTE_DEVICE"] = "cpu"
     community = env.get("TOWER_PYANNOTE_MODEL_PATH")
     community_files = ("config.yaml", "segmentation/pytorch_model.bin", "embedding/pytorch_model.bin",
                        "plda/plda.npz", "plda/xvec_transform.npz")
@@ -327,6 +336,12 @@ def prepare_multichannel(root, data, env, interpreter, whisper, *, manage_minute
         if (root / "ferramentas").is_dir():
             install_requirements(root, data, interpreter, ["requirements.txt", "requirements-amqp.txt",
                                  "requirements-minutes.txt", "requirements-stt.txt"])
+            if whisper_gpu:
+                try:
+                    install_requirements(root, data, interpreter, ["requirements-stt-cuda.txt"])
+                except (OSError, subprocess.CalledProcessError):
+                    print("Dependências CUDA do Whisper indisponíveis. Usando CPU nesta execução.", flush=True)
+                    env["TOWER_STT_DEVICE"] = "cpu"
         if community:
             community = Path(community).resolve(strict=True)
             if not all((community / name).is_file() for name in community_files):
@@ -337,12 +352,13 @@ def prepare_multichannel(root, data, env, interpreter, whisper, *, manage_minute
         env["TOWER_PYANNOTE_MODEL_PATH"] = str(community)
         if not env.get("TOWER_PYANNOTE_PYTHON"):
             env["TOWER_PYANNOTE_PYTHON"] = str(acoustic_environment(root, data, "diarization"))
-        if not env.get("TOWER_GSS_PYTHON") and default_device() == "cuda":
+        if not env.get("TOWER_GSS_PYTHON") and gpu:
             try:
                 env["TOWER_GSS_PYTHON"] = str(acoustic_environment(root, data, "gss"))
             except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
                 print(f"GPU-GSS indisponível ({type(error).__name__}). "
                       "A separação poderá cair para canal único.", flush=True)
+                env["TOWER_DISABLE_GSS"] = "1"
         if whisper is None:
             configured = env.get("TOWER_STT_MODEL_PATH")
             whisper = Path(configured) if configured else checkpoint(
@@ -354,29 +370,15 @@ def prepare_multichannel(root, data, env, interpreter, whisper, *, manage_minute
         if not (whisper / "model.bin").is_file() or not (whisper / "tokenizer.json").is_file():
             raise ValueError(f"Informe o checkpoint convertido do Whisper em {whisper}.")
         qwen, llama = minutes_models(data) if manage_minutes else (None, None)
+        if manage_minutes and gpu:
+            try:
+                env["TOWER_MINUTES_GPU_SERVER"] = str(llama_server(data, gpu=True))
+            except (OSError, RuntimeError, ValueError):
+                print("Pacote Vulkan do Qwen indisponível. A síntese usará CPU.", flush=True)
         return whisper, qwen, llama
 
 
-def start_model_server(qwen, llama, cleanup, stop_child):
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        port = str(listener.getsockname()[1])
-    url = f"http://127.0.0.1:{port}"
-    process = subprocess.Popen([
-        str(llama), "--model", str(qwen), "--host", "127.0.0.1", "--port", port,
-        "--ctx-size", "8192", "--alias", "qwen2.5-7b-instruct", "--threads", "8",
-    ], creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
-    cleanup.callback(stop_child, process)
-    http = build_opener(ProxyHandler({}))
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError(f"O servidor do Qwen encerrou com código {process.returncode}.")
-        try:
-            with http.open(url + "/health", timeout=2) as response:
-                if json.load(response).get("status") == "ok":
-                    return url, process
-        except OSError:
-            pass
-        time.sleep(0.5)
-    raise RuntimeError("O Qwen não ficou pronto. Confira a mensagem do servidor e a memória disponível.")
+def start_model_server(qwen, llama, cleanup):
+    from tower_minutes.runtime import model_server
+
+    return cleanup.enter_context(model_server(qwen, llama))

@@ -1,8 +1,10 @@
 # Tower AI · Projeto final
 
-A Beta 1.0.1 adota como arquitetura definitiva a rede de sensores acústicos com captura simultânea e transcrição no encerramento. O [Acervo](docs/ACERVO.md) reúne a arquitetura, o histórico do DEARS v2.3 e as evidências de teste.
+A Beta 1.0.2 usa a rede de sensores acústicos com captura simultânea, transcrição no encerramento e uso alternado da GPU durante a inferência. O [Acervo](docs/ACERVO.md) reúne a arquitetura, o histórico do DEARS v2.3 e as evidências de teste.
 
-[Apresentação final](docs/apresentacao.pdf) · [Roteiro de 15 minutos](docs/roteiro-apresentacao.pdf) · [Guia rápido para a equipe](docs/guia-rapido-tower-ai.pdf) · [Artigo técnico](docs/artigo.pdf)
+[Relatório técnico da Beta 1.0.2](docs/relatorio-tecnico-beta-1.0.2.pdf) · [Apresentação final](docs/apresentacao.pdf) · [Roteiro de 15 minutos](docs/roteiro-apresentacao.pdf) · [Guia rápido para a equipe](docs/guia-rapido-tower-ai.pdf) · [Artigo técnico](docs/artigo.pdf)
+
+Para recompilar o relatório, execute `tectonic projeto-final/docs/relatorio-tecnico-beta-1.0.2.tex` na raiz Git. [Fonte LaTeX do relatório](docs/relatorio-tecnico-beta-1.0.2.tex)
 
 | Diretório | Responsabilidade |
 | --- | --- |

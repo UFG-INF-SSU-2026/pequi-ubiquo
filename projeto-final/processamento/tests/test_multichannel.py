@@ -106,26 +106,36 @@ class MultichannelTests(unittest.TestCase):
         _, _, warnings = _speech_tracks(Path("."), [], [], channels, list(regions(channels)), activities)
         self.assertEqual(warnings[0]["reasons"], ["GSS_COVERAGE"])
 
-    def test_pdf_reports_single_microphone_and_only_reports_overlap_risk_when_present(self):
-        snapshot = {"room_id": "room", "version": 1, "complete": False, "segments": [],
+    def test_pdf_uses_the_same_beta_notice_for_complete_and_incomplete_records(self):
+        notice = "Versão beta O registro pode estar incompleto, com intervalos sem áudio ou trechos inaudíveis."
+        snapshot = {"room_id": "room", "version": 1, "segments": [],
                     "metadata": {"title": "Reunião", "started_at": ORIGIN.isoformat(),
-                                 "ended_at": ORIGIN.isoformat(), "participants": [], "losses": [],
-                                 "net_audio_ms": 12000, "multichannel": True}}
-        doc = build_document([], None, multichannel=True)
+                                 "ended_at": ORIGIN.isoformat(), "participants": [],
+                                 "net_audio_ms": 12000}}
         with TemporaryDirectory() as name:
             path = Path(name) / "ata.pdf"
-            for overlap in (False, True):
-                with self.subTest(overlap=overlap):
-                    snapshot["metadata"]["acoustic_warnings"] = [
-                        {"code": "MONO_FALLBACK", "reasons": ["SINGLE_MICROPHONE"],
-                         "possible_overlap_loss": overlap},
-                    ]
-                    render_pdf(path, snapshot, doc)
-                    pdf = PdfReader(path)
-                    text = " ".join(" ".join(page.extract_text().split()) for page in pdf.pages)
-                    self.assertIn("A sala recebeu áudio de um único microfone.", text)
-                    self.assertEqual("Falas simultâneas podem ter sido perdidas." in text, overlap)
-                    pdf.close()
+            for multichannel in (False, True):
+                for complete in (True, False):
+                    with self.subTest(multichannel=multichannel, complete=complete):
+                        snapshot["complete"] = complete
+                        snapshot["metadata"].update(
+                            multichannel=multichannel,
+                            losses=[] if complete else [{"turn": 1, "cause": "UNKNOWN_TAIL"}],
+                            acoustic_warnings=[] if complete else [
+                                {"code": "NO_CHANNEL"},
+                                {"code": "MONO_FALLBACK", "reasons": ["SINGLE_MICROPHONE"]},
+                            ],
+                        )
+                        doc = build_document([], None, multichannel=multichannel)
+                        doc["unverified_items"] = int(not complete)
+                        render_pdf(path, snapshot, doc)
+                        with PdfReader(path) as pdf:
+                            text = " ".join(pdf.pages[0].extract_text().split())
+                        self.assertEqual(text.count(notice), 1)
+                        for old in ("Registro completo", "Registro incompleto", "A síntese omitiu",
+                                    "Lacunas registradas", "Trechos processados em canal único",
+                                    "Há intervalos sem áudio de nenhum microfone"):
+                            self.assertNotIn(old, text)
 
     def test_fallback_does_not_assign_an_isolated_speaker_again_to_another_speaker(self):
         pcm = np.ones(4 * RATE, dtype="<i2")
@@ -167,10 +177,15 @@ class MultichannelTests(unittest.TestCase):
 
         model = SimpleNamespace(timed_words=decode)
         with (patch("tower_multichannel.pipeline.run_stage", side_effect=stage),
-              patch("tower_multichannel.pipeline.LocalWhisper", return_value=model),
-              patch.dict("os.environ", {"TOWER_STT_MODEL_PATH": "checkpoint"})):
+              patch("tower_multichannel.pipeline.LocalWhisper", return_value=model) as whisper,
+              patch("tower_multichannel.pipeline._transcribe_on_gpu", side_effect=OSError) as gpu,
+              patch.dict("os.environ", {"TOWER_STT_MODEL_PATH": "checkpoint", "TOWER_STT_DEVICE": "cuda",
+                                        "TOWER_DISABLE_GSS": "0"}),
+              self.assertLogs("tower_multichannel.pipeline", level="WARNING")):
             result = process(ORIGIN, {1: (ORIGIN, ORIGIN + timedelta(seconds=12))}, rows, lambda r: r["pcm"],
                              settings=Settings())
+        gpu.assert_called_once()
+        whisper.assert_called_once_with("checkpoint", "cpu")
         self.assertEqual(result["speakers"], 2)
         self.assertEqual(result["warnings"], [])
         self.assertEqual([x["start_ms"] for x in result["segments"]], [5000, 6000])

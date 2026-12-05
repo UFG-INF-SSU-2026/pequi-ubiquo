@@ -27,7 +27,7 @@ def render_pdf(path, snapshot, document):
     heading = ParagraphStyle("Heading", parent=body, fontName="TowerMinutesBold", fontSize=12, leading=16,
                              textColor=accent, spaceBefore=13, spaceAfter=6, keepWithNext=True)
     small = ParagraphStyle("Small", parent=body, fontSize=9, leading=13, textColor=muted, spaceAfter=5)
-    warning = ParagraphStyle("Warning", parent=body, fontName="TowerMinutesBold", textColor=colors.HexColor("#872E24"),
+    warning = ParagraphStyle("Warning", parent=small, fontName="TowerMinutesBold", textColor=colors.HexColor("#872E24"),
                              backColor=colors.HexColor("#FBEFEA"), borderPadding=8, spaceBefore=6, spaceAfter=12)
 
     def text(value, style=body):
@@ -36,9 +36,6 @@ def render_pdf(path, snapshot, document):
 
     meta = snapshot["metadata"]
     before, after = (_local_date(meta[key]) for key in ("started_at", "ended_at"))
-    state = "Registro completo"
-    if not snapshot["complete"]:
-        state = "Registro incompleto" if meta.get("multichannel") else "Ata parcial autorizada · registro incompleto"
     story = [
         text("Tower AI", small), text(meta["title"], title),
         text(f"Sala {snapshot['room_id']}   |   Versão {snapshot['version']}", small),
@@ -48,42 +45,8 @@ def render_pdf(path, snapshot, document):
     if meta["participants"]:
         story.append(text(f"Coordenação · {meta['coordinator']}", small))
         story.append(text("Participantes · " + ", ".join(meta["participants"]), small))
-    story.append(text(state, small if snapshot["complete"] else warning))
-    if document.get("unverified_items"):
-        story.append(text("A síntese omitiu conteúdo que não pôde ser confirmado. "
-                          "Consulte as evidências da transcrição ao final da ata.", warning))
-    if meta["losses"]:
-        story.append(text("Lacunas registradas", heading))
-        for loss in meta["losses"]:
-            detail = ("extensão final desconhecida" if loss["cause"] == "UNKNOWN_TAIL"
-                      else f"frames {loss['first_seq']} a {loss['last_seq']} ausentes")
-            story.append(text(f"Turno {loss['turn']} · {detail}"))
-
-    notices = {item["code"]: item for item in meta.get("acoustic_warnings", [])}
-    if fallback := notices.get("MONO_FALLBACK"):
-        reasons = {
-            "SINGLE_MICROPHONE": "A sala recebeu áudio de um único microfone.",
-            "NO_SIMULTANEOUS_AUDIO": "Houve trechos sem dois microfones captando ao mesmo tempo.",
-            "GSS_COVERAGE": "A separação de falantes ficou incompleta em trechos com dois ou mais microfones.",
-        }
-        message = "Trechos processados em canal único."
-        for reason in fallback.get("reasons", ()):
-            if reason in reasons:
-                message += " " + reasons[reason]
-        if fallback.get("possible_overlap_loss", True):
-            message += " Falas simultâneas podem ter sido perdidas."
-        story.append(text(message, warning))
-    acoustic_labels = {
-        "MISSING_CHUNKS": "Foram detectados blocos ausentes em pelo menos um microfone.",
-        "UNKNOWN_TAIL": "Pelo menos um microfone ficou sem confirmação de fim de fluxo.",
-        "NO_CHANNEL": "Há intervalos sem áudio de nenhum microfone.",
-        "NO_AUDIO": "Nenhum microfone forneceu áudio para este registro.",
-        "CLOCK_DISCONTINUITY": "Foram detectadas descontinuidades no relógio de captura.",
-        "CHANNEL_LIMIT": "O número de microfones excedeu o limite de processamento.",
-    }
-    for code, message in acoustic_labels.items():
-        if code in notices:
-            story.append(text(message, warning))
+    story.append(text("Versão beta\nO registro pode estar incompleto, com intervalos sem áudio ou trechos inaudíveis.",
+                      warning))
     sections = [
         ("summary", "Resumo executivo", "Nenhum trecho de resumo disponível."),
         ("decisions", "Decisões", "Nenhuma decisão documentada."),
