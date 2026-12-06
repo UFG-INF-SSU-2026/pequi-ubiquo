@@ -16,10 +16,10 @@
 \definecolor{TowerWarm}{HTML}{FAF1E4}
 \setlength{\emergencystretch}{1.5em}
 \hypersetup{
-  pdftitle={Tower AI: captação multicanal e geração local de atas de reuniões},
+  pdftitle={Captação multicanal e geração local de atas com o Tower AI},
   pdfauthor={Thiago Nascente, Samuel Machado, Moisés Protázio, Vinícius Benevides}
 }
-\title{Tower AI: captação multicanal e geração local de atas de reuniões}
+\title{Captação multicanal e geração local de atas com o Tower AI}
 \author{Thiago Nascente\inst{1}, Samuel Machado\inst{1}, Moisés Protázio\inst{1}, Vinícius Benevides\inst{1}}
 \address{Instituto de Informática -- Universidade Federal de Goiás (UFG)\\
 Engenharia de Software -- Software para Sistemas Ubíquos (INF0483)\\
@@ -38,6 +38,9 @@ minutes with traceable evidence. A controlled evaluation with five
 synthetic channels and real services produced two speaker labels and
 four overlapping segments. Chronological word error rate was 45.95\%
 for multichannel transcription and 24.32\% for the mono reference.
+The speaker-permutation word error rate was 2.70\% in the multichannel
+output. In a separate run, moving recognition and summarization to the
+GPU reduced the sum of measured stages from 132.1 to 44.8 seconds.
 Deployment and PostgreSQL credential recovery were tested on Windows
 and Ubuntu under WSL. An integrated field evaluation with physical
 phones and the WAN disconnected remains planned.
@@ -54,7 +57,10 @@ gera uma ata em PDF com evidências verificáveis. A bancada multicanal usou
 cinco canais sintéticos, mensageria e banco reais e os modelos da aplicação.
 A amostra registrou dois falantes e quatro segmentos sobrepostos. O erro
 cronológico de palavras foi de 45,95\% no fluxo multicanal e de 24,32\% com
-o canal de referência. A implantação e a recuperação de credenciais foram
+o canal de referência. O erro por permutação de falantes no multicanal
+foi de 2,70\%. Em outro ensaio, a aceleração da transcrição e da síntese
+reduziu a soma dos tempos medidos de 132,1 para 44,8 segundos. A implantação
+e a recuperação de credenciais foram
 verificadas em Windows e Ubuntu no WSL. A avaliação integrada com celulares
 físicos e a saída para a internet desligada permanece planejada.
 \end{resumo}
@@ -72,27 +78,76 @@ podem captar o mesmo falante com níveis e atrasos distintos. A presença de
 falas simultâneas torna a escolha e a combinação desses sinais parte do
 problema de transcrição.
 
-O Tower AI investiga esse problema usando celulares Android como sensores
-da sala e processamento na rede local (LAN). Os marcos anteriores validaram
-partes da coleta de áudio, dos eventos de sessão, do reconhecimento local e
-da exportação de PDF. O Marco 4 combinava áudio e estimativa de presença
-com geração de ata. Na etapa final, o grupo retomou o feedback da disciplina
-sobre coordenação entre aparelhos e observabilidade do funcionamento. O
-DEARS v2.3 registra a formulação anterior, os identificadores dos requisitos
-e o plano de aceite da época \cite{dears}.
+O Tower AI usa celulares Android como sensores da sala e um computador
+para gerar a ata dentro da rede local (LAN). A Beta 1.0.2 organiza a
+reunião em períodos de captura controlados pelo aparelho criador. Cada
+aparelho autorizado pode fornecer um canal de áudio. Ao final, o sistema
+busca recuperar o que foi dito por cada falante e fundamentar os itens da
+ata com trechos da transcrição. O grupo avaliou duas questões. A primeira
+é se o fluxo preserva a contribuição de vários aparelhos até a entrega
+de um PDF consultável. A segunda é até que ponto a qualidade acústica,
+as falhas de transporte e o custo da inferência afetam esse registro.
 
-A Beta \texttt{v1.0.2} usa o ingresso v3,
-a captação multicanal simultânea e a geração da ata após o encerramento
-\cite{release,arquitetura}. A distinção operacional entre aparelho criador
-e participantes define quem controla a reunião. O processamento por
-falante resulta da análise acústica, e a participação no ingresso é
-registrada por identidade técnica do aparelho.
+\section{Fundamentação e trabalhos relacionados}
 
-Este artigo descreve a revisão planejada para o aceite final e já
-implementada na distribuição. São examinados o vínculo entre os computadores,
-as duas confirmações do transporte de áudio, o processamento posterior ao
-encerramento e o caminho que liga a síntese às evidências. Os resultados de
-bancada e o plano da avaliação física recebem condições e medidas próprias.
+Na visão de computação ubíqua, a computação se integra às atividades
+do ambiente \cite{weiser}. No Tower AI, o sensor já disponível
+aos participantes é o microfone do celular. O contexto que determina seu
+comportamento combina o estado da reunião, a autorização do aparelho
+e a disponibilidade da conexão. Uma pausa muda esse contexto em toda a
+sala, pois fecha o período de captura para todos os sensores. Preservar
+a indicação local de microfone ativo permite que o participante observe
+o efeito da mudança no seu aparelho.
+
+Uma gravação de reunião envolve três problemas acústicos. A diarização
+estima os intervalos atribuíveis a cada falante. A separação tenta
+recuperar o sinal de um falante mesmo quando outro fala junto. O
+reconhecimento automático converte o sinal de voz em palavras. O modelo
+Community-1 fornece a atividade de fala \cite{pyannote}. Essa atividade
+pode orientar a separação de fontes acelerada em GPU, como no método
+de Raj, Povey e Khudanpur \cite{gss}. O reconhecimento usa um modelo
+da família Whisper, treinada por supervisão em grande escala \cite{whisper}.
+Essas técnicas cumprem funções diferentes na ata. Um trecho pode ter
+as palavras corretas e ser atribuído ao falante errado, ou ter o
+intervalo bem identificado e ainda assim conter palavras incorretas.
+
+A avaliação de transcrições de reunião pode usar métricas que conciliam
+a ordem das falas e os rótulos da diarização \cite{meeteval}. O Tower AI
+adota medidas desse tipo para investigar
+a sobreposição e inclui uma verificação adicional no documento final.
+Cada encaminhamento publicado deve apoiar-se em um trecho identificável
+da transcrição. A contribuição do projeto está em integrar essas etapas
+à sala Android, à mensageria e à persistência locais, com indicação do
+que se perdeu entre a captura e a ata.
+
+\section{Evolução da proposta}
+
+O primeiro marco modelou a sala conectada e a distribuição do
+processamento. O segundo exercitou a entrega de eventos com sequência
+e reenvio. O terceiro incorporou um broker local e comunicação
+autenticada. No quarto, o aplicativo enviava áudio por HTTPS e o
+servidor combinava a entrada com estimativas de presença de uma webcam.
+Esse protótipo gerava um PDF com inferência local e mantinha os dados
+em SQLite. A entrega final reaproveitou a captura no Android e a
+geração local da ata, com mudanças no transporte e na coordenação.
+
+O retorno da disciplina apontou a necessidade de tornar mais visível
+a cooperação entre aparelhos. A primeira solução para essa etapa
+atribuiu o microfone a um participante por vez e permitiu observar
+atividade nos demais. Esse desenho exercitou o reconhecimento
+incremental e a recuperação do estado de captura. A seleção de uma
+única origem deixava de fora os sinais alternativos no mesmo instante,
+inclusive quando duas pessoas falavam juntas. Na Beta, a equipe
+preservou o controle da reunião pelo criador e passou a admitir canais
+simultâneos. O início da inferência foi transferido para o encerramento,
+quando o sistema conhece a extensão da cobertura e pode usar toda a
+reunião para atribuir os falantes.
+
+Essa mudança introduziu um compromisso observável. A tela informa se
+o microfone local está captando e acompanha a geração da ata. O texto
+consolidado passa a ficar disponível no PDF, depois do processamento
+em lote. O usuário aguarda pelo documento, enquanto o servidor pode
+reconstruir os canais de uma só vez e usar a GPU em etapas sucessivas.
 
 \section{Distribuição e ingresso na sessão}
 
@@ -101,35 +156,50 @@ Processamento. O Broker hospeda o RabbitMQ. O Processamento hospeda o
 ingresso HTTPS, o orquestrador, o PostgreSQL, os ambientes de inferência e
 o catálogo de atas. Os celulares compartilham a mesma LAN. A distribuição
 também permite executar os dois papéis em um único computador. A
-Figura~\ref{fig:arquitetura} resume a circulação dos dados.
+Figura~\ref{fig:arquitetura} resume a circulação dos dados. O aplicativo
+usa Kotlin, Jetpack Compose e o serviço AudioRecord do Android. A
+coordenação e os processos de inferência são implementados em Python.
+A separação entre mensageria e processamento permite manter o ponto de
+conexão dos aparelhos enquanto os processos de inferência são reiniciados.
+O PostgreSQL concentra o estado oficial da reunião, os blocos admitidos
+e os resultados intermediários.
 
 \begin{figure}[htbp]
 \centering
 \begin{tikzpicture}[
-    node distance=1.35cm and 1.55cm,
     block/.style={draw=TowerViolet, fill=TowerPale, text=TowerInk,
-      rounded corners=3pt, align=center, text width=2.85cm,
-      minimum height=1.26cm, inner sep=4pt, font=\small\sffamily},
+      rounded corners=3pt, align=center, text width=2.6cm,
+      minimum height=1.05cm, inner sep=4pt, font=\footnotesize\sffamily},
     endpoint/.style={block, draw=TowerTeal, fill=TowerIce},
-    flow/.style={draw=TowerViolet, thick, -{Stealth[length=2mm]}},
-    both/.style={draw=TowerViolet, thick, {Stealth[length=2mm]}-{Stealth[length=2mm]}}
+    route/.style={align=center, font=\scriptsize\sffamily, text=TowerInk},
+    flow/.style={draw=TowerViolet, thick, rounded corners=4pt, -{Stealth[length=2mm]}},
+    both/.style={flow, {Stealth[length=2mm]}-{Stealth[length=2mm]}}
 ]
-\node[endpoint] (android) {Celulares\\Android};
-\node[block, right=of android] (broker) {Broker\\RabbitMQ};
-\node[block, right=of broker] (processamento) {Processamento\\e ingresso};
-\node[block, below=of processamento] (db) {PostgreSQL\\e outbox};
-\node[block, fill=TowerWarm, below=of broker] (inferencia) {Inferência local\\após o dreno};
-\node[endpoint, below=of android] (ata) {Ata em PDF\\e catálogo LAN};
-\draw[both] (android) -- node[above, font=\scriptsize] {AMQPS} (broker);
-\draw[both] (broker) -- node[above, font=\scriptsize] {AMQPS} (processamento);
-\draw[flow] (android.north) to[out=34,in=146,looseness=0.63]
-    node[above, font=\scriptsize] {HTTPS de pareamento e ingresso} (processamento.north);
-\draw[both] (processamento) -- node[right, font=\scriptsize] {Persistência} (db);
-\draw[flow] (db) -- node[above, font=\scriptsize] {Áudio} (inferencia);
-\draw[flow] (inferencia) -- node[above, font=\scriptsize] {Texto} (ata);
+\node[endpoint] (android) at (0,0) {\textbf{Celulares Android}\\Áudio e controle};
+\node[block] (broker) at (5.35,0) {\textbf{RabbitMQ}\\Filas e rotas};
+\node[block] (processamento) at (10.7,0) {\textbf{Processamento}\\Ingresso e controle};
+\node[block] (db) at (10.7,-3.15) {\textbf{PostgreSQL}\\Áudio e estado};
+\node[block] (catalogo) at (5.35,-3.15) {\textbf{Catálogo de atas}\\PDFs da sala};
+\node[endpoint] (navegador) at (0,-3.15) {\textbf{Navegador}\\Consulta na LAN};
+
+\draw[both] (android.north) -- (0,1.22)
+  -- node[route,above] {\textbf{HTTPS 8443}\\Pareamento, ingresso e credenciais}
+     (10.7,1.22) -- (processamento.north);
+\draw[both] (android) -- node[route,above] {\textbf{AMQPS 5671}}
+  node[route,below] {PCM e comandos\\Estado e ACKs} (broker);
+\draw[both] (broker) -- node[route,above] {\textbf{AMQPS 5671}}
+  node[route,below] {PCM e eventos\\Estado e ACKs} (processamento);
+\draw[flow] ([xshift=-7mm]processamento.south) -- (10,-1.4)
+  -- node[route,below] {\textbf{HTTPS com mTLS 8444}\\Salas e permissões}
+     (5.35,-1.4) -- (broker.south);
+\draw[flow] (processamento.south) -- (10.7,-2.33)
+  -- node[route,below,pos=.74] {PDF local} (7.65,-2.33) |- (catalogo.east);
+\draw[both] ([xshift=7mm]processamento.south)
+  -- node[route,right] {SQL} ([xshift=7mm]db.north);
+\draw[both] (navegador) -- node[route,above] {\textbf{HTTP 8780}}
+  node[route,below] {Consulta e PDF} (catalogo);
 \end{tikzpicture}
-\caption{Arquitetura principal da Beta. O Processamento também provisiona salas
-e permissões no Broker por uma interface HTTPS com TLS mútuo.}
+\caption{Canais de comunicação e dados trocados na arquitetura do Tower AI.}
 \label{fig:arquitetura}
 \end{figure}
 
@@ -144,17 +214,25 @@ contém a chave privada do servidor.
 
 Os celulares recebem o certificado público \texttt{ca.crt} para verificar
 a origem HTTPS e a conexão AMQPS. Os endereços anunciados precisam
-corresponder aos endereços dos certificados \cite{instalacao}.
+corresponder aos endereços dos certificados. Dessa forma, um celular
+confere a autoridade emissora e a identidade do serviço ao abrir a
+conexão. Na administração do Broker, o certificado de cliente do
+Processamento também é exigido. A chave administrativa permanece entre
+os computadores e o aplicativo usa a sua própria credencial.
 
 No arranjo padrão, o Processamento atende o ingresso HTTPS em TCP 8443 e
 o catálogo HTTP em TCP 8780. O Broker atende AMQPS em TCP 5671 e a
-administração entre os computadores em TCP 8444, com TLS mútuo. O
+administração entre os computadores em TCP 8444. A mensageria e a
+interface administrativa usam TLS mútuo. O
 PostgreSQL e a API do modelo de linguagem ficam em loopback no
 Processamento. A interface administrativa do Broker aceita a identidade
 administrativa do Processamento, que sincroniza o espaço de nomes
 (\textit{vhost}) e as permissões da sala. O catálogo lista os PDFs
 disponíveis para os clientes que alcançam a sua porta na LAN. Sua exposição
-integra a configuração da rede de confiança da reunião.
+integra a configuração da rede de confiança da reunião. Como o
+catálogo é HTTP sem login, quem consegue alcançá-lo pode consultar
+as atas disponíveis. A proteção do ingresso e da mensageria com TLS
+atende a uma fronteira diferente da consulta de documentos.
 
 \subsection{Papéis, credenciais e estados}
 
@@ -165,8 +243,10 @@ sala. Os participantes selecionam \textbf{Conectar} e apresentam o código
 de seis dígitos exibido no aparelho criador. O ingresso v3 usa uma chave
 gerada no Android Keystore e a prova de posse por uma solicitação de
 certificado. Os perfis nominais ficam vazios nesse fluxo. A resposta de
-ingresso fornece os dados para autenticação AMQPS do aparelho
-\cite{arquitetura,ingresso}.
+ingresso fornece os dados para autenticação AMQPS do aparelho. O
+código curto autoriza o ingresso na sala enquanto é válido. O serviço
+limita tentativas de código e usa o identificador da solicitação para
+reconhecer reenvios do mesmo ingresso.
 
 O Processamento associa a credencial ao aparelho, à sala e ao papel. O
 Broker isola os recursos de cada sala e autoriza o aparelho a publicar no
@@ -183,6 +263,12 @@ permissão do Android, a conexão e o estado recebido do Processamento. O
 APK informa quando o microfone local está captando e acompanha a
 finalização. A interface da sala apresenta controles de reunião e estado
 da ata. A transcrição consolidada compõe o documento publicado.
+Em uma pausa seguida de retomada, por exemplo, um aparelho que ainda
+entrega a cauda do primeiro período usa a versão anterior, enquanto
+os demais começam fluxos vinculados à nova versão. O Processamento
+confere as versões e os horários antes de admitir os blocos. Assim,
+o intervalo de pausa permanece excluído da reunião mesmo que
+as mensagens cheguem em ordem diferente da captura.
 
 \section{Captura, sincronização e entrega de áudio}
 
@@ -194,8 +280,8 @@ reconhecimento de voz nos demais. O snapshot da sala anuncia a quantidade
 de amostras de cada bloco. O padrão de seis segundos produz 96\,000
 amostras, ou 192\,000 bytes de PCM por bloco regular. O último bloco pode
 ser curto ou vazio e sinaliza o final do fluxo. O limite padrão da
-inferência é de cinco canais e pode ser configurado no Processamento
-\cite{multicanal,pcmv4}.
+inferência é de cinco canais. A duração do bloco pode ser configurada
+entre um e seis segundos por instalação e é fixada quando a sala é criada.
 
 O APK usa o relógio monotônico para associar a captura aos timestamps
 retornados pelo Processamento em \texttt{CAPTURE\_CLOCK}. A estimativa
@@ -206,11 +292,20 @@ de início e fim. As medidas permitem ordenar os blocos e estimar
 descontinuidades do relógio. Tráfego assimétrico, precisão de timestamp do
 hardware e distância física da fonte afetam o alinhamento.
 
+Cada fluxo começa com sequência zero. A sequência indica a ordem das
+amostras na origem, enquanto os horários estimados permitem relacionar
+blocos de aparelhos diferentes. Se chegam as sequências zero e dois no
+mesmo fluxo, o sistema pode identificar a ausência da sequência um sem
+mover o áudio seguinte para preencher a lacuna. A ausência do marcador
+final também deixa incerto se houve perda depois do último bloco recebido.
+
 Em captação contínua, um aparelho produz 32\,000 bytes por segundo de PCM
 e cinco produzem 160\,000 bytes por segundo, cerca de 1,28 Mbit/s de carga
 útil. O cálculo usa dois bytes por amostra e despreza
 cabeçalhos, TLS, mensagens de controle e reenvios. Esse valor dimensiona
-somente o volume bruto de áudio. O comportamento do Wi-Fi com vários
+somente o volume bruto de áudio. Em uma hora de captação contínua, a
+mesma taxa representa aproximadamente 576 MB para os cinco canais,
+antes dos índices e dos registros do banco. O comportamento do Wi-Fi com vários
 aparelhos, a escrita no banco e o custo das etapas de inferência são
 medidas independentes.
 
@@ -234,17 +329,76 @@ limites do período ou que vem de um aparelho sem autorização é rejeitado.
 Essa regra de admissão usa o período de captação e a identidade derivada
 da origem AMQPS.
 
+A admissão confere se o PCM tem um número inteiro de amostras e se
+o tamanho corresponde ao anunciado, com exceção do último bloco.
+Os horários devem estar em UTC e a duração declarada deve ser próxima
+da calculada pelo número de amostras. O servidor admite até dois
+segundos de tolerância nas bordas do período para acomodar a estimativa
+do relógio. Na reconstrução, as amostras são recortadas aos limites
+do período. A combinação dessas regras evita que a tolerância altere a
+duração útil reconstruída.
+
 O banco registra também a intenção de publicar eventos numa outbox
 transacional. Uma interrupção entre o commit e a entrega ao RabbitMQ
 permite retomar a publicação pelo evento persistido. Na finalização
 multicanal, o Processamento fecha o ingresso de novos membros e reserva
-12 segundos para a cauda dos fluxos. Ao concluir o dreno, congela a
+até 12 segundos para a cauda dos fluxos. Ao concluir o dreno, congela a
 entrada da ata e publica \texttt{minutes.build} para o worker. A
 reconstrução registra sequências ausentes, finais desconhecidos e
 intervalos sem cobertura. O registro da lacuna permite discutir a
 completude da ata e interpretar o resultado acústico.
 
+Um reenvio pode ocorrer quando o Broker recebeu o áudio, mas a conexão
+caiu antes de a confirmação alcançar o celular. Se o bloco já tiver
+sido persistido, o consumidor identifica a repetição pela chave e
+confere o conteúdo e os metadados gravados. Se a falha acontecer depois
+do commit e antes do ACK, a reentrega do Broker passa pela mesma
+verificação. Em ambos os casos, a reunião conserva uma única cópia
+admitida. A fila em memória do Android tem outro limite. Se o aparelho
+perde blocos que ainda estavam somente nessa fila, os canais dos
+outros aparelhos podem cobrir o mesmo intervalo, desde que estivessem
+captando e tenham conseguido entregar seu áudio.
+
 \section{Reconstrução, inferência e ata}
+
+Ao encerrar a reunião, o sistema fecha a captação, aguarda os blocos em
+trânsito e fixa quais dados entram na ata. A Figura~\ref{fig:inferencia}
+mostra a sequência até a publicação. A transcrição é persistida antes
+de o Qwen receber o texto para a síntese.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    stage/.style={draw=TowerViolet, fill=TowerPale, text=TowerInk,
+      rounded corners=3pt, align=center, text width=3.05cm,
+      minimum height=1.04cm, inner sep=4pt, font=\footnotesize\sffamily},
+    model/.style={stage, fill=TowerWarm},
+    endpoint/.style={stage, draw=TowerTeal, fill=TowerIce},
+    flow/.style={draw=TowerViolet, thick, -{Stealth[length=2mm]}}
+]
+\node[endpoint] (fim) at (0,0) {\textbf{Encerramento}\\Fecha a captação};
+\node[stage] (dreno) at (5,0) {\textbf{Dreno de até 12 s}\\Blocos em trânsito};
+\node[stage] (montagem) at (10,0) {\textbf{Reconstrução}\\Alinha os canais};
+\node[model] (pyannote) at (10,-1.57) {\textbf{Pyannote}\\Diariza a fala};
+\node[model] (gss) at (5,-1.57) {\textbf{GSS}\\Separa as fontes};
+\node[model] (whisper) at (0,-1.57) {\textbf{Whisper}\\Texto por falante};
+\node[stage] (texto) at (0,-3.14) {\textbf{PostgreSQL}\\Salva a transcrição};
+\node[model] (qwen) at (5,-3.14) {\textbf{Qwen}\\Sintetiza a ata};
+\node[endpoint] (pdf) at (10,-3.14) {\textbf{Ata em PDF}\\Catálogo local};
+\draw[flow] (fim) -- (dreno);
+\draw[flow] (dreno) -- (montagem);
+\draw[flow] (montagem) -- (pyannote);
+\draw[flow] (pyannote) -- (gss);
+\draw[flow] (gss) -- (whisper);
+\draw[flow] (whisper) -- (texto);
+\draw[flow] (texto) -- (qwen);
+\draw[flow] (qwen) -- (pdf);
+\end{tikzpicture}
+\caption{Fluxo após o encerramento. O GSS usa os canais reconstruídos e os
+intervalos estimados pelo Pyannote. Quando a separação é inviável, o Whisper
+recebe o melhor canal disponível para os trechos afetados.}
+\label{fig:inferencia}
+\end{figure}
 
 \subsection{Reconstrução e diarização}
 
@@ -254,7 +408,7 @@ bloco por amostra, corrige a deriva por reamostragem e limita cada
 trecho ao seu período de captação. Os canais são ordenados por
 cobertura e por uma pontuação acústica que considera a energia útil e
 a saturação. As mudanças de cobertura dividem a gravação em regiões
-com conjuntos de canais disponíveis \cite{multicanal}.
+com conjuntos de canais disponíveis.
 
 O Processamento monta uma referência mono selecionando o primeiro canal
 disponível daquele ranking em cada região. O Pyannote Community-1 recebe
@@ -263,6 +417,15 @@ nas sobreposições \cite{pyannote}. O sistema normaliza os rótulos para
 identificadores como \texttt{SPEAKER\_00}. O rótulo de falante designa
 uma entidade acústica inferida. O identificador de aparelho continua sendo
 usado para autenticar a origem do PCM.
+
+O posicionamento na linha do tempo resolve duas escalas de erro. A
+duração do bloco e a quantidade de amostras permitem corrigir parte
+da deriva acumulada dentro de cada canal. Já a comparação entre canais,
+feita na etapa de separação, verifica se o atraso relativo muda ao longo
+da reunião. Um deslocamento que cresce entre janelas indica diferença
+entre as taxas efetivas de amostragem. Um deslocamento constante pode
+refletir a posição do microfone em relação a quem fala. Esse tratamento
+preserva as diferenças do ambiente que ainda podem ajudar na separação.
 
 \subsection{Separação e transcrição por falante}
 
@@ -276,7 +439,8 @@ acústica. Com GPU NVIDIA compatível e ambiente CUDA, o \textit{Guided
 Source Separation} (GSS) usa as atividades de fala para extrair os
 sinais alvo \cite{gss}.
 
-A cobertura insuficiente ou uma saída incompleta da separação levam ao
+A cobertura insuficiente, a indisponibilidade da GPU ou uma saída
+incompleta da separação levam ao
 processamento dos trechos afetados pelo melhor canal disponível. A
 montagem usa um mesmo intervalo mono uma vez e registra como inaudível
 a fala que ficou sem sinal isolado. O aviso de fallback distingue um
@@ -286,7 +450,7 @@ quando a diarização detectou sobreposição nos trechos afetados.
 
 O Faster-Whisper executa o Whisper large-v3-turbo por falante. A abertura
 multicanal prioriza CUDA em GPU NVIDIA compatível e usa CPU quando a
-aceleração fica indisponível \cite{whisper}. A configuração inicial usa
+aceleração fica indisponível. A configuração inicial usa
 janelas de 24 segundos com 6 segundos de sobreposição. O transcritor
 mantém o contexto recente de cada falante, concilia palavras nas
 fronteiras e preserva os tempos relativos à reunião. A consolidação
@@ -295,6 +459,17 @@ confiança e os marcadores de sobreposição e de trecho inaudível. O
 worker persiste esse resultado antes de iniciar a síntese. Uma nova
 tentativa após falha na síntese ou no PDF pode reutilizar a transcrição
 já gravada.
+
+\subsection{Uso sequencial da GPU}
+
+Na configuração gerenciada da Beta, o Pyannote roda em CPU. O processo
+de GSS usa CUDA e termina antes de o Whisper carregar, liberando a memória
+de vídeo para a transcrição. O Whisper também encerra seu subprocesso
+antes de o modelo de linguagem iniciar. Desse modo, a estação pode
+usar a mesma GPU em etapas com ambientes distintos. Uma falha de CUDA
+no Whisper permite repetir a etapa em CPU usando as pistas acústicas
+já preparadas. A falha de Vulkan na síntese permite repetir apenas
+essa última etapa em CPU, usando a transcrição persistida.
 
 \subsection{Síntese, publicação e retenção}
 
@@ -309,7 +484,20 @@ encaminhamentos, pendências e conclusões, conforme o conteúdo disponível.
 A validação confere as fontes citadas e descarta itens sem evidência
 aceitável. Responsáveis e prazos submetem-se à verificação da citação.
 O PDF conserva os trechos que permitem examinar a origem da síntese e
-indica quando itens foram omitidos na validação.
+indica quando itens foram omitidos na validação. O texto de baixa
+confiança pode aparecer na transcrição como tal, mas fica fora da
+seleção oferecida ao modelo. A configuração inicial usa português e
+limiar de confiança de 0,5.
+
+Na amostra sintética da avaliação, o falante A diz \emph{A Ana vai revisar o
+manual até quinta-feira}. Uma ação baseada nesse trecho pode apontar
+para a fala, manter Ana como responsável e usar quinta-feira como prazo.
+Se a resposta do modelo trouxer sexta-feira para a mesma ação, a
+validação descarta esse item por falta de correspondência na citação.
+O exemplo ilustra a verificação textual. Se o reconhecimento de fala
+trocar uma palavra na própria transcrição ou o modelo classificar
+uma proposta como decisão, a presença da citação ainda permite
+encontrar o trecho para revisão humana.
 
 A ata identifica lacunas de áudio, trechos de baixa confiança e uso de
 canal único. Ausência de áudio, intervalos sem canal e falha ou cobertura
@@ -324,27 +512,50 @@ O texto incorporado ao PDF segue o prazo do documento. A rotina de
 descarte atua nas salas fechadas, remove os dados vencidos por categoria
 e registra a expiração do PDF antes da remoção do arquivo. Cópias
 exportadas, backups e mensagens residuais no Broker exigem controle
-operacional correspondente \cite{multicanal,evidencias}.
+operacional correspondente. O uso de identificadores técnicos limita
+a coleta de dados de perfil, mas a própria voz e o conteúdo da reunião
+podem identificar pessoas. A ciência de captação, o indicador do
+microfone e os prazos de retenção fazem parte do tratamento desses dados.
 
-\section{Implantação e reprodução}
+\section{Implantação e execução}
 
-A release \texttt{v1.0.2} registra o APK Android, os instaladores de
-Processamento e Broker para Windows x64 e os dois pacotes Ubuntu x64.
-O guia e o manifesto SHA-256 acompanham a distribuição \cite{release}.
-Os instaladores preparam as dependências locais e as imagens do Docker.
+A distribuição 1.0.2 contém o APK para Android 10 ou superior, dois
+instaladores para Windows x64 e dois pacotes para Ubuntu x64. Cada
+computador recebe o componente correspondente ao seu papel. A
+configuração de referência usa RabbitMQ 4.4.1 e PostgreSQL 18.7
+em contêineres Docker. Os instaladores preparam as dependências
+locais e as imagens. A recomendação para o Processamento é reservar
+pelo menos 20 GB livres para imagens, pesos e dados temporários.
 A primeira preparação do Processamento baixa os pesos que ainda faltam.
 O Community-1 exige aceite de acesso no Hugging Face e pode pedir um token
 de leitura no terminal. Após a preparação, os pesos são reutilizados no
-computador da sala. A avaliação de operação offline deve desligar a WAN
-depois dos downloads e antes do ingresso.
+computador da sala. A preparação da aceleração também precisa estar
+concluída antes do ensaio offline. Com esses recursos locais, a
+configuração da LAN pode ser verificada com a saída para a internet
+(WAN) desligada e os endereços locais alcançáveis pelos celulares.
 
-O operador executa \texttt{tower-processador configurar}, transfere o
-ZIP ao Broker e executa \texttt{tower-broker configurar} com o arquivo
-gerado. Em seguida, sobe o Broker e o Processamento com o subcomando
+O operador executa \texttt{tower-processador configurar} e informa
+os endereços IPv4 do Processamento e do Broker, além da origem do
+catálogo. Transfere o ZIP gerado para o computador do Broker e
+o importa com \texttt{tower-broker configurar}, passando o ZIP como
+argumento. Em seguida, sobe o Broker e o Processamento com o subcomando
 \texttt{subir}. O código de pareamento vem de \texttt{tower-processador
 parear}, em outro terminal. No Windows, os executáveis de terminal têm
-a extensão \texttt{.cmd}. O guia publicado registra as portas e a
-configuração de firewall, além do modo Sala local \cite{instalacao}.
+a extensão \mbox{\texttt{.cmd}}. Os endereços informados na configuração
+precisam permanecer válidos nas conexões, e o firewall deve permitir
+as portas da arquitetura para os clientes previstos. No Windows, o
+modo Sala local também pode reunir os dois papéis num mesmo computador.
+
+Para exercitar o fluxo, o operador instala o APK nos celulares,
+importa o certificado público de confiança e aponta o aplicativo
+para o endereço HTTPS do Processamento na porta 8443. O primeiro aparelho
+cria a sala com o código de pareamento, válido por cinco minutos, e os
+demais usam o código mostrado pelo criador. Depois de
+iniciar, o criador confere nos aparelhos o indicador de microfone,
+pausa e retoma a reunião e confirma o encerramento. O resultado é
+observável quando o aplicativo conclui a finalização e o PDF aparece
+no catálogo HTTP na porta 8780. Ao abri-lo, podem-se conferir os tempos da transcrição,
+as evidências da ata e eventuais avisos de cobertura.
 
 Desde a Beta 1.0.1, o Processamento recupera a autenticação no banco quando uma configuração
 nova reutiliza um volume PostgreSQL da própria instalação. Ao receber
@@ -365,39 +576,77 @@ o dreno e a publicação da ata. Os casos de integração usam certificados
 de teste, PostgreSQL e RabbitMQ descartáveis. Entradas e relógios
 controlados permitem repetir interrupções e disputas de estado. Por
 exemplo, PAUSE e END concorrentes com a mesma versão de sala
-exercitam a autoridade do orquestrador.
+exercitam a autoridade do orquestrador. Para verificar a recuperação,
+a bancada injeta uma falha na produção do PDF e examina se a nova
+tentativa usa a mesma entrada e volta a publicar o documento. O
+reinício do Broker verifica se uma publicação persistente ainda sem
+ACK chega novamente ao consumidor.
 
-A bancada acústica usa arquivos WAV PCM16 mono a 16 kHz, um por canal.
-O corpus documentado deriva cinco sinais de duas falas com sobreposição,
-com diferenças de ganho e atraso. No caso integrado, os arquivos entram
-pela mesma rota de áudio usada na reunião. Na avaliação acústica, a
-ferramenta compara a sequência de palavras e os intervalos por falante
-com uma referência anotada. O caminho de canal
-único da ferramenta transcreve o primeiro canal reconstruído e fornece
-o comparador cronológico. A comparação contém uma única amostra de duas
-falas e seu resultado depende da ordem atribuída às palavras durante
-a sobreposição.
+\subsection{Bancada acústica com referência conhecida}
 
-Para reproduzir a avaliação acústica, execute o comando abaixo no
-diretório do Processamento, com os runtimes locais e o diretório atual
-no \texttt{PYTHONPATH}. O manifesto associa cada entrada ao seu WAV e
-contém a referência de falante, intervalo e texto. A saída inclui a
-transcrição, a diarização e as medidas por execução \cite{multicanal}.
+A amostra controlada contém 18,106 segundos e cinco sinais WAV mono
+de 16 bits a 16 kHz. Os canais combinam duas vozes sintetizadas em
+português com ganhos e atrasos distintos. A segunda voz entra enquanto
+a primeira ainda fala. A Tabela~\ref{tab:corpus} apresenta a referência
+textual e os intervalos anotados. Os nomes pertencem à pauta fictícia.
 
-\begin{flushleft}
-\footnotesize\ttfamily
-python -B tests/avaliar\_multicanal.py corpus.json resultados
-\end{flushleft}
+\begin{table}[htbp]
+\centering
+\caption{Referência da amostra sintética com cinco canais.}
+\label{tab:corpus}
+\small
+\begin{tabularx}{\linewidth}{@{}l l >{\raggedright\arraybackslash}X@{}}
+\toprule
+Falante & Intervalo (s) & Fala de referência \\
+\midrule
+A & 1,000 a 17,106 & Reunião semanal do projeto. Decidimos publicar o
+manual na sexta-feira. A Ana vai revisar o manual até quinta-feira.
+Bruno vai testar o aplicativo até quarta-feira. \\
+\addlinespace
+B & 6,000 a 10,720 & Como exemplo a frase foi Táuer, encerre a reunião. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Para repetir o método com sinais equivalentes, produzem-se as duas falas
+da tabela em pistas independentes. Elas são posicionadas nos intervalos
+indicados e misturadas cinco vezes, variando o ganho e o atraso de cada
+fonte sem saturar as amostras. Cada mistura é associada a um aparelho
+distinto. Na integração, os clientes ingressam por HTTPS, publicam
+blocos binários pelo RabbitMQ e encerram a reunião para exercitar o
+dreno, a persistência, a inferência e a publicação. Para medir a
+qualidade acústica, a execução compara o texto e os intervalos
+reconhecidos com a referência. O comparador mono usa o primeiro
+canal reconstruído e o mesmo modelo de reconhecimento. Outra
+sintetização ou outro conjunto de ganhos pode produzir medidas
+diferentes, mesmo com a mesma pauta.
 
 O erro de palavras (WER) divide a soma de substituições, exclusões e
-inserções pelo número de palavras de referência. O \textit{concatenated
+inserções pelo número de palavras de referência. Na comparação
+cronológica, a distância de edição é calculada sobre uma sequência
+linear, depois de normalizar maiúsculas, pontuação e separadores. A
+referência normalizada tem 37 palavras. O \textit{concatenated
 minimum-permutation WER} (cpWER) concatena as falas de cada pessoa e
 procura a correspondência entre rótulos de referência e de hipótese que
 minimiza o erro. O tcpWER acrescenta restrições temporais. O erro de
 diarização (DER) mede erros de atividade e atribuição de falante em
-relação ao tempo de referência. A configuração do comparador deve
-registrar a tolerância temporal e a inclusão de sobreposição
-\cite{multicanal,meeteval}.
+relação ao tempo de fala de referência. Ao computar o DER, o tempo
+de fala perdida, o falso alarme e a confusão de falante contribuem
+para o numerador. Os cálculos por permutação da bancada usaram
+distância de edição e, para a restrição temporal, tempos de palavras
+aproximados a partir dos intervalos dos segmentos \cite{meeteval}.
+
+\subsection{Medição do ciclo de inferência}
+
+O ensaio de desempenho da Beta reutilizou a mesma pauta sintética
+de cinco canais e executou dois ciclos com Whisper em CUDA e Qwen
+em Vulkan e um ciclo com os dois em CPU. Em todos eles o Pyannote
+rodou em CPU e o GSS em GPU. A comparação usa os tempos da rodada
+em CPU e da segunda rodada acelerada. As etapas foram cronometradas
+no Processamento. A medida do Qwen vai do início do processo ao
+fim da resposta e inclui o carregamento do modelo. O intervalo
+completo até um cliente abrir o PDF exige também medir fila,
+renderização e publicação.
 
 \subsection{Ensaio físico planejado}
 
@@ -436,7 +685,7 @@ RTX 5060 Ti. O caso integrado usou ingresso HTTPS, AMQPS com TLS mútuo
 e PostgreSQL reais. A inferência executou Pyannote Community-1, GPU-GSS
 e Whisper large-v3-turbo e produziu a transcrição usada pelo Qwen2.5-7B
 para gerar a ata. A Tabela~\ref{tab:medidas} reúne as medidas registradas
-para a amostra de cinco canais \cite{multicanal,evidencias}.
+para a amostra de cinco canais.
 
 \begin{table}[htbp]
 \centering
@@ -466,13 +715,17 @@ Qualidade do registro
 \end{tabularx}
 \end{table}
 
-O WER cronológico foi maior no multicanal nessa amostra. A sequência
-linear penaliza palavras intercaladas de pessoas que falam ao mesmo
-tempo. As métricas por falante permitem examinar essa situação em
-condições diferentes de alinhamento. Os valores de cpWER, tcpWER e DER
-caracterizam a amostra controlada. A evidência demonstra a geração de
-uma ata a partir de canais sintéticos sobrepostos e de serviços reais.
-O desempenho em uma sala física depende de casos adicionais.
+O WER cronológico foi maior no multicanal nessa amostra. Na referência,
+a fala do participante A é anotada como um intervalo longo. Na
+transcrição, ela aparece em segmentos menores intercalados com os
+do participante B. A métrica linear penaliza parte dessa diferença
+de ordenação. Dentro de cada falante, quase todas as palavras foram
+preservadas. A principal diferença textual depois da permutação foi
+a omissão de \emph{Táuer} na fala B. O DER de 19,81\% também mostra
+que os limites de atividade divergiram da anotação, apesar do baixo
+erro de palavras por falante. Como a comparação mono foi medida com
+WER cronológico, o ensaio não oferece uma comparação direta entre os
+dois caminhos para cpWER ou tcpWER.
 
 A verificação com modelos reais foi repetida na alpha.8 e produziu um
 PDF com dois falantes e quatro segmentos sobrepostos, sem fallback. Em
@@ -481,7 +734,48 @@ uma execução de campo com um celular, a inspeção dos metadados apontou
 marcados como inaudíveis. O caso usou canal único e não registrou
 sobreposição detectada. A comparação entre essas execuções informa
 quais caminhos foram exercitados. As condições de entrada e o número
-de aparelhos diferem entre elas \cite{evidencias}.
+de aparelhos diferem entre elas. O caso de um celular mostra que a
+aplicação consegue publicar a ata quando o GSS fica sem entrada
+simultânea, com trechos inaudíveis registrados no resultado.
+
+\subsection{Desempenho com uso sequencial da GPU}
+
+A Tabela~\ref{tab:gpu} apresenta os tempos observados em Windows com uma
+NVIDIA RTX 5060 Ti de 16 GB. A transcrição caiu de 47,52 s em CPU para
+4,57 s em CUDA, e o ciclo do Qwen passou de 52,32 s em CPU para 9,04 s
+em Vulkan. Os tempos de reconstrução, diarização e separação oscilaram
+entre as duas execuções, embora tenham usado os mesmos tipos de dispositivo.
+
+\begin{table}[htbp]
+\centering
+\caption{Tempos em segundos para a mesma pauta sintética na Beta 1.0.2.}
+\label{tab:gpu}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X r r@{}}
+\toprule
+Etapa & Whisper e Qwen em CPU & Whisper e Qwen em GPU \\
+\midrule
+Reconstrução & 0,14 & 0,08 \\
+Diarização em CPU & 22,04 & 18,44 \\
+Separação em GPU & 10,08 & 12,70 \\
+Transcrição & 47,52 & 4,57 \\
+Síntese com carregamento & 52,32 & 9,04 \\
+\midrule
+Soma após o dreno & 132,10 & 44,83 \\
+Estimativa com 12 s de dreno & 144,10 & 56,83 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Somando o limite de 12 segundos para o dreno, a projeção do encerramento
+ao fim da síntese passou de 144,1 para 56,8 segundos, redução aproximada
+de 61\%. A saída teve 282 tokens na rodada em CPU e 343 nas rodadas
+aceleradas. A geração registrou 6,62 tokens/s em CPU e de 59,21 a
+65,70 tokens/s em GPU. A diferença de tamanho das respostas interfere
+no tempo absoluto, e o número de repetições é pequeno para estimar a
+variabilidade. O resultado caracteriza a pauta curta e a estação
+testada. O tempo de acesso ao PDF pelo catálogo continua a exigir
+medição direta em reunião.
 
 \subsection{Implantação da Beta e continuidade após falhas}
 
@@ -494,75 +788,96 @@ amostra sintética a partir de pesos locais em modo offline. Na
 com o inicializador extraído do pacote Ubuntu. Após recriar o contêiner
 com o mesmo volume, o Processamento voltou a autenticar e leu o registro
 anterior. A regressão também confirmou que uma porta divergente impede
-a sincronização automática \cite{evidencias}.
+a sincronização automática. Na Beta 1.0.2, a verificação dos pacotes
+conferiu a versão do APK, a identidade de assinatura, os instaladores
+Windows e a geração e importação do vínculo dos serviços no Ubuntu.
+A execução acelerada no Ubuntu segue pendente.
 
-Resultados de versões anteriores documentam reentrega de mensagens
-persistentes após reinício do Broker, concorrência entre comandos de
-sala e recuperação de atas versionadas. No fluxo de transcrição
-incremental anterior à arquitetura principal, três repetições de fala
-sintética em Android emulado apresentaram p95 de 2,454 s até a primeira
-parcial. Nas 36 observações seguintes, o p95 de exibição foi de
-381 ms. Esses números caracterizam aquela bancada em loopback e
-aquele modo incremental. O tempo da ata na Beta é medido a partir do
-encerramento da captação até a publicação do documento \cite{evidencias}.
+Em versões anteriores, os testes confirmaram a reentrega de mensagens
+persistentes após reinício do Broker, a rejeição de comandos com versões
+obsoletas da sala e a recuperação de atas versionadas.
 
-\section{Rastreabilidade da entrega}
+\section{Discussão e atendimento ao feedback}
 
-A Tabela~\ref{tab:rastreio} liga as mudanças da arquitetura principal
-ao acervo do projeto. Os identificadores RF e RNF vêm da matriz
-histórica do DEARS. Sua correspondência com a arquitetura adotada
-é detalhada no documento da rede de sensores e na ficha multicanal
-\cite{dears,arquitetura,multicanal}. O TF-14 acompanha recuperação
-e medições. O TF-15 acompanha o aceite físico e a entrega.
+A Tabela~\ref{tab:rastreio} relaciona as necessidades da sala às
+mudanças implementadas e às situações em que foram verificadas.
+As evidências de bancada exercitam partes diferentes do fluxo.
+O ensaio integrado em sala deverá combinar todas elas em uma
+mesma execução com os aparelhos físicos.
 
 \begin{table}[htbp]
 \centering
-\caption{Rastreabilidade da arquitetura usada no aceite planejado.}
+\caption{Necessidades da sala, mudanças implementadas e evidências.}
 \label{tab:rastreio}
 \small
 \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.23\linewidth}
     >{\raggedright\arraybackslash}p{.27\linewidth}>{\raggedright\arraybackslash}X@{}}
 \toprule
-Objetivo & Referências do acervo & Evidência e situação \\
+Objetivo & Mudança implementada & Evidência e situação \\
 \midrule
 Coordenação local
-  & RF01, RF02, RNF03, RNF06; TF-05 e TF-07
-  & Ingresso com papéis e certificados, comandos do criador e
-    código de ingresso. Bancada integrada. \\
+  & Ingresso técnico e controle pelo criador.
+  & Criação e ingresso de quatro clientes simulados com certificados
+    distintos. \\
 Participação dos sensores
-  & RF06, RF11, RF13, RF17; TF-08, TF-09 e TF-14
-  & Canais concorrentes, sincronização e transcrição consolidada.
-    Bancada sintética concluída e captação física pendente. \\
+  & Canais simultâneos e indicação de captação no Android.
+  & Cinco canais sintéticos produzindo uma ata. Captação física
+    simultânea pendente. \\
 Continuidade da ata
-  & RF08, RF14, RNF07, RNF08, RNF11; TF-12 e TF-13
-  & Dreno, resultado consolidado persistido, validação de
-    evidências e publicação do PDF. Testes controlados. \\
+  & Dreno, transcrição persistida e recuperação da geração.
+  & Nova tentativa após falha de renderização recuperou a ata.
+    A exportação preservou o hash do PDF. \\
 Operação na LAN
-  & RNF01 e RNF09; TF-15 e TF-16
-  & Artefatos publicados, configuração dos hosts e verificação
-    de credenciais. Aceite físico com WAN desligada pendente. \\
+  & Serviços e inferência preparados localmente.
+  & Vínculo entre serviços e diarização isolada offline.
+    Fluxo completo com WAN desligada pendente. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-O feedback sobre coordenação entre aparelhos é tratado pelo envio
-simultâneo de PCM, pela indicação da captação local e pelo controle
-do ciclo da reunião no aparelho criador. A contribuição acústica de
-cada aparelho é observável pelos seus blocos e pela disponibilidade do
-canal na reconstrução. A ata torna visíveis os intervalos reconhecidos,
-os rótulos de falante e os avisos de completude. A rastreabilidade
-relaciona essas mudanças a evidências da versão candidata e ao cenário
-de campo que ainda deve ser executado.
+A contribuição de cada aparelho pode ser observada pelos blocos
+admitidos e pela cobertura do seu canal. A ata apresenta os intervalos
+reconhecidos e os avisos de completude. Ao comparar a cobertura e
+o PDF, a equipe pode verificar se uma lacuna começou no transporte
+ou se havia áudio admitido que a inferência deixou sem transcrição.
+
+\subsection{Limitações da transcrição e da síntese}
+
+Em 6 de dezembro de 2026, a equipe usou o Tower AI para registrar uma
+reunião em que apresentou o próprio projeto. A ata indica uma duração líquida
+de 5 minutos e 4 segundos de áudio. Dois trechos do mesmo registro
+mostram erros no nome da equipe e no nome do serviço de mensageria.
+
+\begin{description}
+\item[E0002, aos 13 s.] O sistema registrou \emph{Somos o grupo PQ Ubico,
+da matéria de software para sistemas ubicos.} A redação esperada
+era \emph{Somos o grupo Pequi Ubíquo, da matéria de Software para
+Sistemas Ubíquos.}
+\item[E0079, aos 4 min e 19 s.] O sistema registrou \emph{do nosso
+Ravitch MQ}. O trecho esperado era \emph{do nosso RabbitMQ}.
+\end{description}
+
+Os dois trechos foram publicados sem marca de baixa confiança. O
+segundo apareceu também no resumo executivo. Como a síntese usa o
+texto do Whisper, o erro de reconhecimento pode chegar ao resumo.
+Nesse caso, a conferência textual confirmou que a expressão constava
+da evidência citada. Nomes próprios, siglas e termos técnicos exigem
+atenção na revisão da ata.
+
+A qualidade do microfone, a distância até quem fala, o ruído e a
+sobreposição de vozes afetam o sinal que chega ao reconhecedor. A
+interpretação do modelo também depende da pronúncia e do contexto
+disponível na janela de áudio. A ata permite localizar as substituições
+pelos horários, mas identificar a contribuição de cada fator exigiria
+comparar as gravações dos canais sob condições controladas.
 
 \section{Conclusão e limites}
 
-A arquitetura implementada na Beta \texttt{v1.0.2} integra ingresso
-técnico dos aparelhos, captura simultânea em LAN e uma ata gerada a
-partir de transcrição por falante após o encerramento. A bancada
-validou esse encadeamento com serviços reais e áudio sintético e
-verificou a recuperação de credenciais do PostgreSQL nos dois
-ambientes de distribuição. As evidências qualificam a publicação
-do software e o roteiro planejado para a sala.
+Na Beta 1.0.2, a bancada com áudio sintético e serviços reais mostrou
+que é possível gerar uma ata com evidências a partir de canais
+simultâneos. O erro de palavras por falante foi baixo na amostra
+controlada, mas o WER cronológico superou o do comparador mono.
+A aceleração reduziu o custo da inferência na estação testada.
 
 A pequena amostra acústica limita conclusões sobre fidelidade, custo e
 benefício de múltiplos microfones. A reprodução física deve variar os
@@ -575,11 +890,13 @@ de latência, qualidade e consumo junto com o inventário dos aparelhos,
 a condição da WAN e a revisão executada.
 
 \paragraph{Transparência.}
-O Codex auxiliou na redação, nas verificações e na diagramação desta
-revisão. As afirmações de implementação foram conferidas no código e as
-medidas foram vinculadas aos registros de ensaio. O artigo segue o estilo
-SBC usado no Marco 04.
+O Codex auxiliou na reorganização do artigo, na redação de explicações
+sobre a arquitetura e na diagramação. As descrições foram conferidas
+com a implementação e os valores foram comparados com os registros de
+bancada. Os resultados apresentados vêm dos ensaios descritos na
+metodologia.
 
+\clearpage
 \bibliographystyle{sbc}
 \bibliography{artigo}
 \end{document}

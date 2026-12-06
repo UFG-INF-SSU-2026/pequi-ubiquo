@@ -374,6 +374,16 @@ No ensaio de cinco canais do TF-14, a soma dos tempos medidos após o dreno foi 
 
 O Codex converteu o relatório da Beta 1.0.2 para uma fonte LaTeX autônoma em A4. As cinco páginas foram compiladas com Tectonic e renderizadas com `pdftoppm` para revisão visual. A conferência comparou os nomes dos cinco pacotes, seus hashes e os tempos da edição anterior. O Q0 passou após a revisão documental. [Fonte LaTeX](relatorio-tecnico-beta-1.0.2.tex) · [Relatório técnico](relatorio-tecnico-beta-1.0.2.pdf)
 
+### Revisão do artigo da Beta 1.0.2 · 06/12/2026
+
+Revisão documental sobre a base 0576d75, vinculada ao TF-15 e aos cenários vigentes de ingresso, captação, publicação da ata e operação na LAN. O artigo explica os comportamentos de RF01, RF06, RF08, RF11, RF13, RF14 e RF17 e as condições de RNF01, RNF06, RNF07 e RNF11. A descrição do ingresso HTTPS e dos blocos AMQP foi confrontada com a implementação. Os resultados de TA08, TA09, TA12, TA14 e TA16 foram incorporados em prosa e tabelas, sem mudança nos contratos ou nos executores.
+
+A revisão incluiu a limitação observada na reunião de 06/12 em que a equipe apresentou o projeto. Foram conferidos no PDF fornecido pela equipe os trechos E0002 e E0079 e a ocorrência de E0079 no resumo executivo. Essa observação documenta erros de transcrição e sua propagação para o resumo. O aceite físico integrado com a WAN desligada segue pendente.
+
+O Codex auxiliou na redação, na preparação das referências e na diagramação. No Windows, o artigo foi compilado com Tectonic em modo offline e renderizado com `pdftoppm`. As 14 páginas foram conferidas visualmente e por extração de texto. Os sete links bibliográficos foram checados no PDF. O Q0 foi executado antes e após a revisão com `python -B projeto-final/docs/verificar_acervo.py`. [Artigo técnico](artigo.pdf)
+
+Na revisão seguinte do mesmo artigo, o Codex redesenhou os canais de ingresso, mensageria, administração, persistência e consulta, e acrescentou o fluxo do encerramento até o PDF. As duas figuras foram conferidas com a arquitetura vigente e a sequência de inferência multicanal, associadas a AC01, AC05 e AC07 e às evidências de TA05, TA08, TA09 e TA12. A versão de 15 páginas foi compilada com Tectonic em modo offline e renderizada com `pdftoppm`. O Q0 passou antes e depois da alteração. O aceite físico integrado permanece pendente.
+
 ## Cenários de aceite do projeto final
 
 Esta seção mantém os cenários da versão 2.3. Para as salas atuais, use a matriz de rastreabilidade e os cenários da [rede de sensores v3](rede-sensores-v3.md).
